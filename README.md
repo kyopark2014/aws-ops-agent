@@ -314,6 +314,14 @@ Skill("어떻게 하라")과 Memory("무엇을 알고 있다"), Custom Agent(프
 - Access Token·OAuth secret은 Secrets Manager에 보관하세요.
 - Continuum(소스 취약점 스캔)과는 목적이 다르며 비용도 별도입니다 → [../continuum](../continuum/README.md)
 
+
+## 실행 결과
+
+아래와 같이 AWS Inspector를 얻어진 이슈들을 조회하고 적절한 패치를 확인할 수 있습니다. 
+
+<img width="1229" height="918" alt="image" src="https://github.com/user-attachments/assets/10034ad1-ecc9-424e-9fcd-c95fbb61a711" />
+
+
 ---
 
 ## 참고
