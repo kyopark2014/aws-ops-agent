@@ -10,9 +10,11 @@ AWS Ops Agent(구 AWS DevOps Agent)로 시스템의 운영 상태를 조사하�
 - [이름과 CLI](#이름과-cli)
 - [핵심 기능](#핵심-기능)
 - [적용 방법](#적용-방법)
+- [생성과 실행 (코드)](#생성과-실행-코드)
 - [agentic-work에 적용하기](#agentic-work에-적용하기)
 - [설치·삭제 스크립트](#설치삭제-스크립트)
 - [Chat으로 사용하기](#chat으로-사용하기)
+- [대화 히스토리 (short-term memory)](#대화-히스토리-short-term-memory)
 - [리포트(Artifact)와 Skills](#리포트artifact와-skills)
 - [비용](#비용)
 - [보안 주의사항](#보안-주의사항)
@@ -160,6 +162,174 @@ Web App URL 형식: `https://<agentSpaceId>.aidevops.global.app.aws`
 
 ---
 
+## 생성과 실행 (코드)
+
+아래는 이 repo의 `installer.py` / `application/server.py`와 같은 흐름을 짧게 옮긴 예입니다. IAM Role은 이미 만들어 두었다고 가정합니다.
+
+### 생성: Agent Space → 계정 연결 → Web App → Skill
+
+```python
+import boto3
+
+REGION = "us-west-2"
+ACCOUNT_ID = "123456789012"
+SPACE_ROLE = f"arn:aws:iam::{ACCOUNT_ID}:role/DevOpsAgentRole-AgentSpace-agentic-work"
+OP_ROLE = f"arn:aws:iam::{ACCOUNT_ID}:role/DevOpsAgentRole-WebappAdmin-agentic-work"
+
+ops = boto3.client("devops-agent", region_name=REGION)
+
+# 1) Agent Space 생성 (에이전트의 작업 범위)
+space = ops.create_agent_space(
+    name="agentic-work",
+    description="Operations monitoring for agentic-work",
+    awsSourceMode="standalone",
+)
+space_id = space["agentSpace"]["agentSpaceId"]
+
+# 2) 이 계정을 monitor로 연결 (토폴로지·로그 조회 시작)
+ops.associate_service(
+    agentSpaceId=space_id,
+    serviceId="aws",
+    configuration={
+        "aws": {
+            "assumableRoleArn": SPACE_ROLE,
+            "accountId": ACCOUNT_ID,
+            "accountType": "monitor",
+        }
+    },
+)
+ops.validate_aws_associations(agentSpaceId=space_id)
+
+# 3) 운영자 Web App 활성화
+app = ops.enable_operator_app(
+    agentSpaceId=space_id,
+    authFlow="iam",
+    operatorAppRoleArn=OP_ROLE,
+)
+print(app["operatorAppUrl"])  # https://<space_id>.aidevops.global.app.aws
+
+# 4) Skill 등록 (우리 환경 조사 절차)
+skill = ops.create_asset(
+    agentSpaceId=space_id,
+    assetType="skill",
+    metadata={
+        "name": "agentic-work-operations",
+        "description": "Where agentic-work runs and how to check its health.",
+        "agent_types": ["GENERIC"],
+    },
+    content={
+        "file": {
+            "path": "SKILL.md",
+            "body": {
+                "text": (
+                    "# agentic-work operations\n\n"
+                    "## ECS\n- service-for-agentic-work\n\n"
+                    "## Guidance\n"
+                    "- Check ECS running vs desired count first.\n"
+                )
+            },
+        }
+    },
+)
+print(skill["asset"]["assetId"])
+```
+
+한 줄로 설치하려면:
+
+```bash
+python3 installer.py --dry-run   # 계획만
+python3 installer.py             # 위 단계를 모두 수행
+```
+
+### 실행: Chat으로 질문하기
+
+에이전트를 “실행”한다는 것은 보통 **대화를 만들고 메시지를 보내는 것**입니다. 응답은 이벤트 스트림입니다.
+
+```python
+import boto3
+
+REGION = "us-west-2"
+SPACE_ID = "<AGENT_SPACE_ID>"  # config.json 또는 installer 출력값
+USER_ID = "local-user"         # [a-zA-Z0-9_.-]+ 만 허용
+
+ops = boto3.client("devops-agent", region_name=REGION)
+
+# 1) 대화 생성 → executionId
+chat = ops.create_chat(
+    agentSpaceId=SPACE_ID,
+    userId=USER_ID,
+    userType="IAM",
+)
+execution_id = chat["executionId"]
+
+# 2) 질문 전송 → 스트림으로 답변
+resp = ops.send_message(
+    agentSpaceId=SPACE_ID,
+    executionId=execution_id,
+    content="service-for-agentic-work ECS가 정상인지 한 문장으로 알려줘",
+    userId=USER_ID,
+)
+
+for event in resp["events"]:
+    for name, payload in event.items():
+        if name == "heartbeat":
+            continue
+        # contentBlockStart / contentBlockDelta / contentBlockStop / responseCompleted …
+        print(name, payload)
+```
+
+로컬 UI로 같은 흐름을 쓰려면:
+
+```bash
+./run_local.sh   # http://localhost:8501/ 에서 채팅
+```
+
+UI 서버는 내부에서 `create_chat` → `send_message`를 호출하고, 이벤트를 SSE로 브라우저에 중계합니다 (`application/server.py`).
+
+### (선택) 정기 실행: Custom Agent + Trigger
+
+Chat 없이 스케줄로 돌리려면 커스텀 에이전트와 트리거를 만듭니다. **자동으로 돌며 과금**됩니다.
+
+```python
+# Custom Agent
+agent = ops.create_asset(
+    agentSpaceId=space_id,
+    assetType="custom_agent",
+    metadata={"name": "agentic-work-daily-check", "skills": [skill_id]},
+    content={
+        "file": {
+            "path": "AGENT.md",
+            "body": {
+                "text": (
+                    "# daily check\n"
+                    "ECS running vs desired, last 24h errors. Keep it short.\n"
+                )
+            },
+        }
+    },
+)
+agent_id = agent["asset"]["assetId"]
+
+# 하루 1회 실행 (UTC)
+trigger = ops.create_trigger(
+    agentSpaceId=space_id,
+    type="TIME_BASED",
+    condition={"schedule": {"expression": "rate(1 day)"}},
+    action={
+        "actionType": "create:task",
+        "task": {"agent": f"custom:{agent_id}"},
+    },
+    status="Active",
+)
+print(trigger["trigger"]["triggerId"])
+```
+
+```bash
+python3 installer.py --daily-check   # 위 옵션까지 포함
+```
+
+---
+
 ## agentic-work에 적용하기
 
 운영 상태를 확인할 때 연결할 대상입니다.
@@ -256,6 +426,63 @@ python3.13 run.py
 - `CreateChat` → `SendMessage`(스트림). `modelTier`: `fast` / `balanced`(기본) / `smart`
 - ALB idle timeout은 300초 이상, heartbeat를 그대로 전달하세요.
 - 메시지는 최대 32,768자입니다.
+
+---
+
+## 대화 히스토리 (short-term memory)
+
+**`maxHistoryTurns`, `memoryWindow` 같은 short-term memory 설정은 없습니다.** Chat 대화(`executionId`) 안에서 히스토리가 자동으로 유지되고, 길어지면 서비스가 알아서 요약합니다.
+
+| 구분 | 동작 |
+|---|---|
+| Short-term (대화 히스토리) | 같은 Chat(`executionId`)에 이어 보내면 이전 메시지가 컨텍스트로 유지됨 |
+| 리셋 | `create_chat`으로 **새 대화**를 만들면 이전 컨텍스트는 가져오지 않음 |
+| 길어질 때 | 컨텍스트 한도에 맞게 **서비스가 자동 요약** (사용자 설정 없음) |
+| Long-term | Memories / Memory store (대화와 별개, 환경 지식) |
+
+히스토리는 Agent Space 단위로 격리됩니다. Web App에서는 New session으로 새 대화를 시작하고, History에서 이전 대화를 이어가며, Archive로 읽기 전용으로 보관할 수 있습니다.
+
+### 같은 대화 유지 (히스토리 유지)
+
+```python
+# 같은 execution_id로 보내면 이전 질문이 컨텍스트에 포함됨
+ops.send_message(
+    agentSpaceId=SPACE_ID,
+    executionId=execution_id,  # 기존 대화
+    content="그 ECS 로그도 같이 봐줘",
+)
+```
+
+### 히스토리 초기화 (새 Chat)
+
+```python
+chat = ops.create_chat(agentSpaceId=SPACE_ID, userType="IAM")
+execution_id = chat["executionId"]  # 이전 대화와 분리
+```
+
+### 페이지 맥락만 추가
+
+`SendMessage`의 `context.currentPage`로 Topology / Investigation 등 현재 화면 맥락을 넘길 수 있습니다. 대화 턴 수 설정은 아닙니다.
+
+### 히스토리 조회
+
+```python
+ops.list_journal_records(
+    agentSpaceId=SPACE_ID,
+    executionId=execution_id,
+    limit=100,
+    order="ASC",
+)
+```
+
+로컬 UI는 이 API로 이전 대화를 복원합니다 (`application/server.py`의 `/api/chats/{id}/history`).
+
+### CreateChat / SendMessage에 없는 것
+
+- `maxHistoryTurns`, `memoryWindow`, `shortTermMemory` 같은 파라미터는 없습니다.
+- 선택 가능한 관련 옵션은 `modelTier`(`fast` / `balanced` / `smart`) 정도입니다.
+
+대화 **간에** 남길 지식은 Memories(또는 Skill)를 쓰고, 대화 **안**의 짧은 기억은 같은 `executionId`를 유지할지 / 새 Chat을 만들지로만 다룹니다.
 
 ---
 
