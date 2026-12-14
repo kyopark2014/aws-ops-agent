@@ -17,14 +17,13 @@ export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [showArchived, setShowArchived] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const chat = useChatStream();
 
-  const refreshChats = useCallback(async (archived: boolean) => {
+  const refreshChats = useCallback(async () => {
     try {
-      setChats(await api.listChats(archived));
+      setChats(await api.listChats());
     } catch (e) {
       setNotice(`대화 목록을 불러오지 못했습니다: ${(e as Error).message}`);
     }
@@ -36,10 +35,10 @@ export default function App() {
       .then((s) => {
         setStatus(s);
         if (!s.configured) setNotice(`Agent Space가 없습니다. ${s.detail ?? ""}`);
-        else void refreshChats(false);
+        else void refreshChats();
       })
       .catch((e: Error) =>
-        setNotice(`서버에 연결하지 못했습니다 (${e.message}). run.py가 출력한 ?token= 주소로 다시 여세요.`),
+        setNotice(`서버에 연결하지 못했습니다 (${e.message}). run.py가 실행 중인지 확인하세요.`),
       );
   }, [refreshChats]);
 
@@ -49,13 +48,22 @@ export default function App() {
       chat.reset();
       setActiveId(executionId);
       setSidebarOpen(false);
-      await refreshChats(showArchived);
+      await refreshChats();
       return executionId;
     } catch (e) {
       setNotice(`새 대화를 만들지 못했습니다: ${(e as Error).message}`);
       return null;
     }
-  }, [chat, refreshChats, showArchived]);
+  }, [chat, refreshChats]);
+
+  // A new chat is only a blank screen; the server-side chat is created lazily on the first message
+  // (empty chats never show up in list-chats, so creating one here would be invisible and wasteful).
+  const startBlank = useCallback(() => {
+    chat.reset();
+    setActiveId(null);
+    setNotice(null);
+    setSidebarOpen(false);
+  }, [chat]);
 
   const send = useCallback(
     async (text: string, approval?: Approval) => {
@@ -63,9 +71,9 @@ export default function App() {
       const id = activeId ?? (await newChat());
       if (!id) return;
       await chat.send(id, text, approval);
-      void refreshChats(showArchived);
+      void refreshChats();
     },
-    [activeId, chat, newChat, refreshChats, showArchived],
+    [activeId, chat, newChat, refreshChats],
   );
 
   const select = useCallback(
@@ -78,30 +86,6 @@ export default function App() {
     [chat],
   );
 
-  const archive = useCallback(
-    async (id: string, archived: boolean) => {
-      try {
-        await api.setArchived(id, archived);
-        if (id === activeId) {
-          setActiveId(null);
-          chat.reset();
-        }
-        await refreshChats(showArchived);
-      } catch (e) {
-        setNotice(`보관 상태를 바꾸지 못했습니다: ${(e as Error).message}`);
-      }
-    },
-    [activeId, chat, refreshChats, showArchived],
-  );
-
-  const toggleArchived = useCallback(
-    (value: boolean) => {
-      setShowArchived(value);
-      void refreshChats(value);
-    },
-    [refreshChats],
-  );
-
   const title = chats.find((c) => c.executionId === activeId)?.summary || (activeId ? "대화" : "새 대화");
 
   return (
@@ -111,13 +95,10 @@ export default function App() {
         chats={chats}
         activeId={activeId}
         open={sidebarOpen}
-        showArchived={showArchived}
         busy={chat.busy}
         onClose={() => setSidebarOpen(false)}
-        onNewChat={() => void newChat()}
+        onNewChat={startBlank}
         onSelect={(id) => void select(id)}
-        onArchive={(id, archived) => void archive(id, archived)}
-        onToggleArchived={toggleArchived}
       />
       <main className="main-panel">
         <ChatThread
@@ -125,6 +106,7 @@ export default function App() {
           status={status}
           messages={chat.messages}
           busy={chat.busy}
+          loading={chat.loading}
           notice={notice}
           suggestions={SUGGESTIONS}
           onOpenSidebar={() => setSidebarOpen(true)}

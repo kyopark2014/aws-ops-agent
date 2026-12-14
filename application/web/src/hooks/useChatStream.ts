@@ -84,6 +84,8 @@ function stepFrom(type: string, raw: string): Step {
 export function useChatStream() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const loadingIdRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const patchLast = useCallback((patch: (m: Message) => Message) => {
@@ -96,18 +98,28 @@ export function useChatStream() {
   }, []);
 
   const loadHistory = useCallback(async (executionId: string) => {
+    loadingIdRef.current = executionId;
     setMessages([]);
+    setLoading(true);
     try {
-      setMessages(messagesFromRecords(await api.history(executionId)));
+      const loaded = messagesFromRecords(await api.history(executionId));
+      // A newer selection may have started meanwhile: only the latest one may write.
+      if (loadingIdRef.current === executionId) setMessages(loaded);
     } catch (e) {
-      setMessages([
-        { id: newId(), role: "assistant", text: "", error: `이력을 불러오지 못했습니다: ${(e as Error).message}` },
-      ]);
+      if (loadingIdRef.current === executionId) {
+        setMessages([
+          { id: newId(), role: "assistant", text: "", error: `이력을 불러오지 못했습니다: ${(e as Error).message}` },
+        ]);
+      }
+    } finally {
+      if (loadingIdRef.current === executionId) setLoading(false);
     }
   }, []);
 
   const reset = useCallback(() => {
     abortRef.current?.abort();
+    loadingIdRef.current = null;
+    setLoading(false);
     setMessages([]);
     setBusy(false);
   }, []);
@@ -207,5 +219,5 @@ export function useChatStream() {
     [patchLast],
   );
 
-  return { messages, busy, send, stop, reset, loadHistory };
+  return { messages, busy, loading, send, stop, reset, loadHistory };
 }

@@ -59,7 +59,7 @@ export function ChatInput({ disabled, waiting, onSend, onStop }: Props) {
           }}
         />
         <div className="chat-input-toolbar">
-          <span className="chat-input-hint">에이전트가 일한 시간만큼 과금됩니다 · Shift+Enter 줄바꿈</span>
+          <span className="chat-input-hint">Shift+Enter 줄바꿈</span>
           {waiting ? (
             <button type="button" className="chat-send-btn" onClick={onStop} aria-label="중지" title="중지">
               ■

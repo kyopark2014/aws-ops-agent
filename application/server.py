@@ -8,25 +8,21 @@ SECURITY MODEL - read before changing the bind address
   The agent behind this UI can read logs and resources of the whole AWS account, and
   every question is billed. So this server is meant for ONE local user:
     * binds to 127.0.0.1 only (run.py refuses anything else unless --allow-remote)
-    * every request must present the per-run access token (printed at start-up, stored
-      in an HttpOnly cookie after the first visit)
     * the Host header must be 127.0.0.1/localhost (blocks DNS rebinding)
     * state-changing requests must come from the same origin (blocks CSRF)
     * the UI never uses innerHTML for model output (blocks XSS from log contents)
 """
 
-import hmac
 import json
 import logging
 import os
 import re
-import secrets
 from typing import Any, Dict, Iterator, Optional
 
 import boto3
 from botocore.exceptions import ClientError
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger("ops-agent-ui")
@@ -34,10 +30,8 @@ logger = logging.getLogger("ops-agent-ui")
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE = os.path.join(os.path.dirname(HERE), "config.json")  # written by ../installer.py
 REGION = os.environ.get("OPS_AGENT_REGION", "us-west-2")
-COOKIE = "ops_agent_ui"
 MAX_MESSAGE_CHARS = 8000
 
-ACCESS_TOKEN = os.environ.get("OPS_AGENT_UI_TOKEN") or secrets.token_urlsafe(24)
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 
 
@@ -86,15 +80,9 @@ def _host_ok(host_header: str) -> bool:
     return host in ALLOWED_HOSTS
 
 
-def _token_ok(candidate: Optional[str]) -> bool:
-    return bool(candidate) and hmac.compare_digest(candidate, ACCESS_TOKEN)
-
-
 async def guard(request: Request) -> None:
     if not _host_ok(request.headers.get("host", "")):
         raise HTTPException(403, "Bad Host header")
-    if not _token_ok(request.cookies.get(COOKIE)):
-        raise HTTPException(401, "Missing or invalid access token")
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         origin = request.headers.get("origin")
         # Same-origin only. A missing Origin is rejected too: browsers send it on POST.
@@ -144,17 +132,9 @@ def _dist_file(relative: str) -> Optional[str]:
 
 
 @app.get("/")
-async def index(request: Request, token: Optional[str] = None):
+async def index(request: Request):
     if not _host_ok(request.headers.get("host", "")):
         raise HTTPException(403, "Bad Host header")
-    if token is not None:  # first visit: trade the one-time URL token for a cookie
-        if not _token_ok(token):
-            raise HTTPException(401, "Invalid token")
-        resp = RedirectResponse("/", status_code=303)
-        resp.set_cookie(COOKIE, token, httponly=True, samesite="strict", path="/")
-        return resp
-    if not _token_ok(request.cookies.get(COOKIE)):
-        raise HTTPException(401, "Open the URL printed by run.py (it contains ?token=...)")
     index_file = _dist_file("index.html")
     if not index_file:
         raise HTTPException(503, "Frontend not built. Run: cd web && npm install && npm run build")
@@ -165,10 +145,6 @@ async def index(request: Request, token: Optional[str] = None):
 class SendBody(BaseModel):
     content: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
     approval: Optional[Dict[str, str]] = None  # {"toolUseId","interruptId","approvalId","action"}
-
-
-class ArchiveBody(BaseModel):
-    archived: bool = True
 
 
 @app.get("/api/health")
@@ -186,12 +162,12 @@ async def status():
 
 
 @app.get("/api/chats", dependencies=[Depends(guard)])
-async def list_chats(archived: bool = False):
+async def list_chats():
     try:
         resp = ops_client().list_chats(
             agentSpaceId=agent_space_id(),
             userId=caller_user_id(),
-            archiveStatus="ARCHIVED" if archived else "ACTIVE",
+            archiveStatus="ACTIVE",
             maxResults=20,  # the API allows 1-20 per page
         )
     except ClientError as e:
@@ -208,19 +184,6 @@ async def create_chat():
     except ClientError as e:
         raise _error(e)
     return {"executionId": resp["executionId"], "createdAt": resp["createdAt"]}
-
-
-@app.patch("/api/chats/{execution_id}", dependencies=[Depends(guard)])
-async def archive_chat(execution_id: str, body: ArchiveBody):
-    try:
-        resp = ops_client().update_chat(
-            agentSpaceId=agent_space_id(),
-            executionId=execution_id,
-            archiveStatus="ARCHIVED" if body.archived else "ACTIVE",
-        )
-    except ClientError as e:
-        raise _error(e)
-    return {"executionId": resp["executionId"], "archiveStatus": resp["archiveStatus"]}
 
 
 @app.get("/api/chats/{execution_id}/history", dependencies=[Depends(guard)])

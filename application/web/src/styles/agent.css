@@ -778,3 +778,35 @@ button {
     margin: 12px 16px 0;
   }
 }
+
+/* Shown while a chat's history is loading (same as agent-skills). */
+.chat-messages-loading {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.chat-messages-loading p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.sync-progress-spinner {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 3px solid rgba(16, 163, 127, 0.2);
+  border-top-color: var(--accent, #10a37f);
+  animation: sync-progress-spin 0.8s linear infinite;
+}
+
+@keyframes sync-progress-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

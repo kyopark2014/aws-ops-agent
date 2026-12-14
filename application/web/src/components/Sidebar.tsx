@@ -6,13 +6,10 @@ interface Props {
   chats: ChatSummary[];
   activeId: string | null;
   open: boolean;
-  showArchived: boolean;
   busy: boolean;
   onClose: () => void;
   onNewChat: () => void;
   onSelect: (id: string) => void;
-  onArchive: (id: string, archived: boolean) => void;
-  onToggleArchived: (value: boolean) => void;
 }
 
 function chatLabel(c: ChatSummary): string {
@@ -26,13 +23,10 @@ export function Sidebar({
   chats,
   activeId,
   open,
-  showArchived,
   busy,
   onClose,
   onNewChat,
   onSelect,
-  onArchive,
-  onToggleArchived,
 }: Props) {
   const { theme, setTheme } = useTheme();
 
@@ -59,7 +53,6 @@ export function Sidebar({
           <span>새 대화</span>
         </button>
 
-        <div className="section-label">{showArchived ? "보관된 대화" : "대화"}</div>
         <div className="task-list">
           {chats.length === 0 && <div className="sidebar-meta">대화가 없습니다.</div>}
           {chats.map((c) => (
@@ -67,31 +60,18 @@ export function Sidebar({
               <button type="button" className="task-item" onClick={() => onSelect(c.executionId)} disabled={busy}>
                 <span className="task-item-label">{chatLabel(c)}</span>
               </button>
-              <div className="task-actions">
-                <button
-                  type="button"
-                  className="task-action-btn"
-                  onClick={() => onArchive(c.executionId, !showArchived)}
-                  disabled={busy}
-                >
-                  {showArchived ? "복원" : "보관"}
-                </button>
-              </div>
             </div>
           ))}
         </div>
 
         <div className="sidebar-footer">
-          <label className="sidebar-check">
-            <input type="checkbox" checked={showArchived} onChange={(e) => onToggleArchived(e.target.checked)} />
-            보관된 대화 보기
-          </label>
           <button
             type="button"
             className="sidebar-menu-btn"
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            title={theme === "dark" ? "라이트 모드로 전환" : "다크 모드로 전환"}
           >
-            {theme === "dark" ? "라이트 모드" : "다크 모드"}
+            Appearance
           </button>
         </div>
       </aside>

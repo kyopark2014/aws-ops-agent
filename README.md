@@ -160,21 +160,27 @@ python3 uninstaller.py              # 트리거, asset, 운영자 앱, Agent Spa
 Agent Space에 질문하는 로컬 채팅 화면입니다. agent-skills의 `application/web`과 같은 React + Vite 구성과 디자인 토큰(`agent.css`)을 따랐고, 백엔드는 FastAPI입니다.
 
 ```bash
+./run_local.sh      # 프런트엔드 빌드 → 8501 포트 점유 프로세스 종료 → 서버 실행
+```
+
+`http://localhost:8501/`을 브라우저에서 엽니다. 수동으로 하려면 아래와 같이 합니다.
+
+```bash
 cd application
 pip install -r requirements.txt
 (cd web && npm install && npm run build)
-python3 run.py                       # 출력되는 http://127.0.0.1:8765/?token=... 주소를 한 번 엽니다
+python3 run.py
 ```
 
-- 개발 모드: `python3 run.py` 실행 상태에서 `cd web && npm run dev` (포트 5173이 `/api`를 8765로 프록시). 개발 서버를 쓸 때도 처음에 `run.py`가 출력한 `?token=` 주소를 열어 쿠키를 받아야 합니다.
+- 개발 모드: `python3 run.py` 실행 상태에서 `cd web && npm run dev` (포트 5173이 `/api`를 8501로 프록시). 접속 토큰은 없습니다.
 - Agent Space ID는 `config.json`(installer가 기록) 또는 환경 변수 `OPS_AGENT_SPACE_ID`에서 읽습니다. 없으면 화면에 안내가 나옵니다.
-- 흐름: `create-chat` → `send-message`(이벤트 스트림을 SSE로 중계) → 토큰 단위 출력. 대화 목록, 보관/복원, 이전 대화 불러오기, 라이트/다크 테마를 지원합니다.
-- **로컬 전용 보안 모델**: `127.0.0.1` 바인딩만 허용(`--allow-remote` 없이는 거부), 실행마다 새 접근 토큰(HttpOnly 쿠키), Host 헤더 검증, 상태 변경 요청의 same-origin 및 `X-Requested-With` 검증, CSP, 모델 출력은 HTML을 렌더링하지 않는 Markdown으로만 표시. 이 UI 뒤의 에이전트가 계정 전체 로그를 읽을 수 있고 질문마다 과금되기 때문입니다.
+- 흐름: `create-chat` → `send-message`(이벤트 스트림을 SSE로 중계) → 토큰 단위 출력. 대화 목록, 이전 대화 불러오기, 라이트/다크 테마를 지원합니다.
+- **로컬 전용 보안 모델**: `127.0.0.1` 바인딩만 허용(`--allow-remote` 없이는 거부), Host 헤더 검증, 상태 변경 요청의 same-origin 및 `X-Requested-With` 검증, CSP, 모델 출력은 HTML을 렌더링하지 않는 Markdown으로만 표시. 이 UI 뒤의 에이전트가 계정 전체 로그를 읽을 수 있고 질문마다 과금되기 때문입니다.
 
 **검증 상태 (2026-12-14, 실제 설치 후)**
 - 설치(`installer.py`)는 첫 실행에 성공했습니다: IAM 역할 2개, Agent Space, AWS 계정 연결(`valid`), 운영자 앱, skill.
 - 실제 질문 1건을 UI 서버로 보내 스트림을 확인했습니다("service-for-agentic-work ECS가 정상인지 한 문장으로"). 에이전트는 skill을 읽고 `describe_services`를 호출해서 "ACTIVE, 원하는 태스크 1개 중 1개 실행 중"이라고 답했습니다. 토큰은 입력 8 / 출력 701이었습니다.
-- TypeScript 타입 검사와 프로덕션 빌드, 서버 접근 가드(토큰, Host, Origin, CSRF 헤더, 경로 이탈)를 확인했습니다.
+- TypeScript 타입 검사와 프로덕션 빌드, 서버 접근 가드(Host, Origin, CSRF 헤더, 경로 이탈)를 확인했습니다(접속 토큰은 이후 제거).
 - **브라우저에서 화면을 직접 띄워 보지는 못했습니다.** 레이아웃과 스타일은 확인하지 않았습니다.
 - 승인(approval) 버튼은 승인 요청이 실제로 발생하는 질문을 해 보지 않아서 동작을 확인하지 못했습니다.
 
@@ -292,13 +298,13 @@ python3.13 uninstaller.py             # 확인 프롬프트 후 삭제 (--yes �
 
 | 파일 | 역할 |
 |---|---|
-| `App.tsx` | 상태, 대화 생성/선택/보관 |
+| `App.tsx` | 상태, 대화 생성/선택 |
 | `api.ts` | REST 호출, `send-message` 스트림을 POST + `fetch` 본문 읽기로 수신(EventSource는 POST 불가) |
 | `hooks/useChatStream.ts` | 스트림 이벤트 해석, 이력 복원 |
 | `components/` | `Sidebar`, `ChatThread`, `MessageBubble`, `ChatInput` |
 | `styles/agent.css`, `theme.ts` | 디자인 토큰, 테마(다크 기본) |
 
-기능: 새 대화, 대화 목록, 보관/복원, 이전 대화 불러오기, 토큰 단위 스트리밍, 중지, 추천 질문 4개, 승인/거절 버튼, 라이트/다크, 한글 입력(IME) 중 Enter 오전송 방지.
+기능: 새 대화, 대화 목록, 이전 대화 불러오기, 토큰 단위 스트리밍, 중지, 추천 질문 4개, 승인/거절 버튼, 라이트/다크, 한글 입력(IME) 중 Enter 오전송 방지.
 
 **서버 (`application/server.py`)**
 
@@ -306,14 +312,13 @@ python3.13 uninstaller.py             # 확인 프롬프트 후 삭제 (--yes �
 |---|---|
 | `GET /api/status` | Agent Space 설정 여부 |
 | `GET/POST /api/chats` | 대화 목록(20개), 새 대화 |
-| `PATCH /api/chats/{id}` | 보관/복원 |
 | `GET /api/chats/{id}/history` | 대화 이력(journal records) |
 | `POST /api/chats/{id}/send` | `send-message` 스트림을 SSE로 중계 |
 | `GET /`, `/assets/*` | 빌드된 프런트엔드 (`web/dist`) |
 
 **로컬 전용 보안 모델.** 에이전트가 계정 전체 로그를 읽고 질문마다 과금되므로 한 명의 로컬 사용자만 쓰는 것으로 설계했습니다.
 - `127.0.0.1` 바인딩만 허용합니다(`--allow-remote` 없이는 거부).
-- 실행마다 새 접근 토큰이 만들어지고, 첫 방문 뒤 HttpOnly 쿠키로 옮겨집니다.
+- 접속 토큰은 없습니다. agent-skills처럼 주소만 열면 됩니다. 대신 위의 loopback 바인딩, Host/Origin 검사가 방어선입니다. 같은 PC에서 실행되는 다른 프로그램은 이 포트에 접근할 수 있습니다.
 - Host 헤더를 검증하고(DNS rebinding 차단), 상태 변경 요청은 same-origin과 `X-Requested-With`를 요구합니다(CSRF 차단).
 - CSP로 인라인 스크립트를 막고, 모델 출력은 Markdown으로만 렌더링합니다(raw HTML 불가, 링크는 `noopener noreferrer`).
 - 정적 파일 서빙은 `web/dist` 밖으로 나가는 경로를 거부합니다.
@@ -323,7 +328,7 @@ python3.13 uninstaller.py             # 확인 프롬프트 후 삭제 (--yes �
 | 항목 | 결과 |
 |---|---|
 | TypeScript 타입 검사 + 프로덕션 빌드 | 통과 |
-| 서버 접근 가드 (실제로 서버를 띄워 확인) | 토큰 없음/오류 401, 잘못된 Host 403, Origin 없음/외부 Origin/CSRF 헤더 없음 403, 경로 이탈 404, `0.0.0.0` 바인딩 거부 |
+| 서버 접근 가드 (실제로 서버를 띄워 확인) | 잘못된 Host 403, Origin 없음/외부 Origin/CSRF 헤더 없음 403, 경로 이탈 404, `0.0.0.0` 바인딩 거부 |
 | 설치 후 `get-agent-space`, `list-associations`, `get-operator-app`, `list-assets`, `list-triggers` | 모두 기대한 값 |
 | 실제 질문 1건 (`service-for-agentic-work`가 정상인지 한 문장으로) | 에이전트가 skill을 읽고 `describe_services`를 호출해 "ACTIVE, 원하는 태스크 1개 중 1개 실행 중, 최근 배포 실패 없음"이라고 답함  |
 | 대화 이력 복원 | 실제 journal 기록에서 질문 1개 + 최종 답변 1개로 복원됨 |
@@ -358,19 +363,21 @@ API 모델만 보고 작성한 코드가 실제 호출에서 어긋난 곳입니
 
 ### 10-6. 사용 방법
 
+가장 간단한 방법은 `./run_local.sh`입니다(agent-skills의 `run_local.sh`와 같은 방식). `npm install` + `npm run build`를 하고, 포트(기본 8501, `PORT=9000 ./run_local.sh`로 변경)를 쓰는 기존 프로세스를 종료한 뒤 서버를 실행합니다. `fastapi`/`uvicorn`/`boto3`가 있는 Python을 찾아 쓰고, 없으면 `requirements.txt`를 설치합니다. agent-skills와 달리 `127.0.0.1`에만 바인딩합니다. 수동 실행은 다음과 같습니다.
+
 ```bash
 # 한 번만: 프런트엔드 빌드와 파이썬 패키지
 cd application
 python3.13 -m pip install -r requirements.txt
 (cd web && npm install && npm run build)
 
-# 실행: 출력되는 http://127.0.0.1:8765/?token=... 주소를 브라우저에서 한 번 엽니다
+# 실행: http://localhost:8501/ 을 브라우저에서 엽니다
 python3.13 run.py
 ```
 
 - `python3`가 환경에 따라 다른 인터프리터일 수 있습니다. `uvicorn`, `fastapi`, `boto3`가 있는 Python을 쓰세요.
-- 개발 모드: `run.py`를 켜 둔 상태에서 `cd web && npm run dev` (포트 5173이 `/api`를 8765로 프록시). 이 경우에도 `run.py`가 출력한 `?token=` 주소를 먼저 열어 쿠키를 받아야 합니다.
-- Agent Space는 `config.json`(installer 기록) 또는 환경 변수 `OPS_AGENT_SPACE_ID`에서 읽고, 접근 토큰은 `OPS_AGENT_UI_TOKEN`으로 고정할 수 있습니다.
+- 개발 모드: `run.py`를 켜 둔 상태에서 `cd web && npm run dev` (포트 5173이 `/api`를 8501로 프록시). 접속 토큰은 없습니다.
+- Agent Space는 `config.json`(installer 기록) 또는 환경 변수 `OPS_AGENT_SPACE_ID`에서 읽고.
 - 종료: 실행한 터미널에서 중지하거나 해당 프로세스를 `kill` 하세요.
 
 ### 10-7. 검증하지 못한 것

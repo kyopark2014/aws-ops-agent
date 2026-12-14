@@ -33,8 +33,8 @@ export const api = {
     return (await request("/api/status")).json();
   },
 
-  async listChats(archived: boolean): Promise<ChatSummary[]> {
-    const data = (await (await request(`/api/chats?archived=${archived}`)).json()) as {
+  async listChats(): Promise<ChatSummary[]> {
+    const data = (await (await request("/api/chats")).json()) as {
       chats: ChatSummary[];
     };
     return data.chats;
@@ -42,13 +42,6 @@ export const api = {
 
   async createChat(): Promise<{ executionId: string }> {
     return (await request("/api/chats", { method: "POST" })).json();
-  },
-
-  async setArchived(executionId: string, archived: boolean): Promise<void> {
-    await request(`/api/chats/${encodeURIComponent(executionId)}`, {
-      method: "PATCH",
-      body: JSON.stringify({ archived }),
-    });
   },
 
   async history(executionId: string): Promise<JournalRecord[]> {

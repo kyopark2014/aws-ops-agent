@@ -7,6 +7,7 @@ interface Props {
   status: Status | null;
   messages: Message[];
   busy: boolean;
+  loading: boolean;
   notice: string | null;
   suggestions: string[];
   onOpenSidebar: () => void;
@@ -19,6 +20,7 @@ export function ChatThread({
   status,
   messages,
   busy,
+  loading,
   notice,
   suggestions,
   onOpenSidebar,
@@ -48,9 +50,15 @@ export function ChatThread({
       )}
       <div className="chat-scroll">
         <div className="chat-thread">
-          {messages.length === 0 && (
+          {loading && (
+            <div className="chat-messages-loading" role="status" aria-live="polite">
+              <div className="sync-progress-spinner" aria-hidden="true" />
+              <p>메시지를 불러오는 중…</p>
+            </div>
+          )}
+          {!loading && messages.length === 0 && (
             <div className="empty-state">
-              <h2>agentic-work 운영 상태를 물어보세요</h2>
+              <h2>내 시스템의 운영 상태를 물어보세요</h2>
               <p>
                 ECS 서비스, AgentCore 런타임, Lambda, CloudWatch 로그를 근거로 에이전트가 조사해서 답합니다.
               </p>
@@ -65,7 +73,7 @@ export function ChatThread({
               )}
             </div>
           )}
-          {messages.map((m, i) => (
+          {!loading && messages.map((m, i) => (
             <MessageBubble key={m.id} message={m} onApprove={i === lastIndex ? onApprove : undefined} />
           ))}
           <div ref={bottomRef} />
