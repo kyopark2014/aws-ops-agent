@@ -1,0 +1,6 @@
+config.json
+__pycache__/
+.DS_Store
+application/web/node_modules/
+application/web/dist/
+application/web/*.tsbuildinfo
