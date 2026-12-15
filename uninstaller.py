@@ -162,11 +162,13 @@ def main():
             except ClientError as e:
                 if not _is_missing(e):
                     logger.warning(f"  asset {a['assetId']}: {e.response['Error']['Code']}")
-        try:
-            ops.disable_operator_app(agentSpaceId=space_id)
-            logger.info("✓ Disabled operator app")
-        except ClientError as e:
-            logger.info(f"  operator app: {e.response['Error']['Code']} (continuing)")
+        # DisableOperatorApp needs the auth flow; iam and idp can be enabled at the same time.
+        for flow in ("iam", "idc", "idp"):
+            try:
+                ops.disable_operator_app(agentSpaceId=space_id, authFlow=flow)
+                logger.info(f"✓ Disabled operator app ({flow})")
+            except ClientError as e:
+                logger.info(f"  operator app ({flow}): {e.response['Error']['Code']} (continuing)")
         try:
             ops.delete_agent_space(agentSpaceId=space_id)
             logger.info(f"✓ Deleted Agent Space {space_id}")

@@ -13,6 +13,7 @@ AWS Ops Agent(구 AWS DevOps Agent)로 시스템의 운영 상태를 조사하�
 - [생성과 실행 (코드)](#생성과-실행-코드)
 - [agentic-work에 적용하기](#agentic-work에-적용하기)
 - [운영자 Web App](#운영자-web-app)
+- [Entra-ID 인증](#entra-id-인증)
 - [FinOps Specialist 연결](#finops-specialist-연결)
 - [설치·삭제 스크립트](#설치삭제-스크립트)
 - [Chat으로 사용하기](#chat으로-사용하기)
@@ -391,6 +392,96 @@ Agent Space마다 하나씩 생기는 웹 UI입니다. 인시던트 조사, Chat
 | 주소 | `*.aidevops.global.app.aws` | `http://127.0.0.1:8501` |
 | 인증 | 위 IAM / Identity Center / IdP | 없음. **로컬 PC의 AWS 자격 증명**(SigV4)으로 API 호출, `127.0.0.1`만 바인딩 |
 | 기능 | 조사, 토폴로지, 권장 사항, Knowledge, Artifact 패널 | Chat만 |
+
+## Entra-ID 인증
+
+운영자 Web App을 Microsoft Entra ID 로그인으로 보호하려면 인증 방식을 외부 OIDC IdP(`--auth-flow idp`)로 설정합니다. Entra ID는 문서가 예시로 드는 provider입니다. **2026-12-15에 이 Space에 적용했고**(`iam`과 `idp` 동시 활성), 아래는 절차와 확인 내용입니다. 출처: [External IdP 인증 설정](https://docs.aws.amazon.com/devopsagent/latest/userguide/aws-devops-agent-security-setting-up-external-identity-provider-idp-authentication.html)
+
+> 확인 수준: `enable-operator-app` 호출과 `get-operator-app` 결과는 직접 실행해 확인했습니다. **실제 Entra 로그인(브라우저)은 아직 시험하지 못했습니다.** Redirect URI 값은 문서 요약본 기준이라 전체 페이지를 열어 보지 못했습니다.
+
+### 왜 로그인 화면 없이 열렸나
+
+`iam` 방식에서는 AWS 콘솔의 **Admin access**가 일회용 로그인 세션을 만들어 브라우저에 남깁니다. 그 세션이 살아 있으면 Web App과 `/chat/…` URL이 로그인 없이 열립니다. URL만 아는 다른 사람이 열 수 있다는 뜻이 아닌지는 시크릿 창에서 같은 URL을 열어 직접 확인하세요(이 문서 작성 시 시험하지 않았습니다).
+
+### 인증 방식 선택
+
+| 방식 | Entra ID와의 관계 | 비고 |
+|---|---|---|
+| `idp` (OIDC) | Entra 앱을 직접 등록해 연결 | **가장 단순.** 이 섹션의 절차 |
+| `idc` (Identity Center) | Entra를 Identity Center의 외부 IdP로 연동한 뒤 사용 | Identity Center를 새로 켜야 함. us-east-1에는 인스턴스가 없음(다른 리전은 미확인) |
+
+### 1. Entra 앱 등록
+
+1. Entra 관리 센터에서 앱을 등록하고 **Application (client) ID**와 **Directory (tenant) ID**를 기록합니다.
+2. **Certificates & secrets**에서 client secret을 만들고 **값**을 바로 복사합니다(다시 볼 수 없음). 만료일이 있으므로 갱신 일정을 정해 두세요.
+3. **Authentication → Add a platform → Web**(SPA가 아님. secret을 쓰는 흐름입니다)을 선택하고 Redirect URI를 넣습니다.
+
+   | 항목 | 값 |
+   |---|---|
+   | Redirect URI | `https://<agentSpaceId>.aidevops.global.app.aws/authorizer/idp/callback` |
+   | 로그아웃 URI (선택) | `https://<agentSpaceId>.aidevops.global.app.aws/authorizer/welcome` |
+
+   현재 Space는 `<agentSpaceId>` = `b7c38085-9c43-442f-a23d-cedd5a98b00d`입니다.
+4. 접근을 제한하려면 Entra의 엔터프라이즈 앱에서 **할당된 사용자만 허용**하도록 설정합니다. Ops Agent는 그룹 claim을 쓰지 않으므로 그룹 claim은 추가하지 않습니다. Ops Agent 쪽에서 사용자별로 제한하는 방법은 문서에서 확인하지 못했습니다.
+
+### 2. Issuer URL
+
+`https://login.microsoftonline.com/<TENANT_ID>/v2.0` 형식으로 보입니다. 토큰의 `iss` 값과 **정확히 같아야** 하는데, 이 형식은 문서 요약본에 명시되지 않았고 AWS의 Entra 예제에서 가져온 값입니다. 적용 전에 원문에서 확인하세요.
+
+### 3. Operator App을 idp로 켜기
+
+**`iam`과 `idp`는 동시에 켜져 있을 수 있습니다.** 2026-12-15에 `iam`이 켜진 상태에서 `enable-operator-app --auth-flow idp`를 바로 실행해 성공했고, `get-operator-app`에 `iam`과 `idp`가 함께 나왔습니다. 그래서 먼저 비활성화할 필요가 없습니다. Issuer URL, Client ID 같은 IdP 설정은 나중에 바꿀 수 없고(**client secret만 교체 가능**), 바꾸려면 IdP를 해제하고 다시 설정해야 합니다.
+
+```bash
+REGION=us-east-1
+SPACE_ID=b7c38085-9c43-442f-a23d-cedd5a98b00d
+
+aws devops-agent enable-operator-app --agent-space-id $SPACE_ID --region $REGION \
+  --auth-flow idp --provider Entra \
+  --operator-app-role-arn arn:aws:iam::<ACCOUNT_ID>:role/DevOpsAgentRole-WebappAdmin-my-ops-space \
+  --issuer-url "https://login.microsoftonline.com/${TENANT_ID}/v2.0" \
+  --idp-client-id "$CLIENT_ID" --idp-client-secret "$CLIENT_SECRET"
+
+# 로그인 없이 열리는 iam 방식을 끄려면 (Admin access도 함께 사라집니다)
+aws devops-agent disable-operator-app --agent-space-id $SPACE_ID --region $REGION --auth-flow iam
+```
+
+- `disable-operator-app`은 `--auth-flow`가 필요합니다. 없이 호출하면 `Auth flow must be one of iam, idc, idp` 오류가 납니다.
+- `--provider`의 예시 값은 `Entra`, `Okta`, `Google`입니다. 응답에는 `entra`로 표시됩니다.
+- client secret은 셸 기록과 채팅에 남기지 마세요. 환경변수나 Secrets Manager에서 읽어 오세요.
+- 응답의 `idp` 블록(`issuerUrl`, `clientId`, `operatorAppRoleArn`, `provider`)과 `get-operator-app`으로 설정을 확인합니다.
+
+### ai-portal과 같은 Entra 앱으로 설정한 경우
+
+[ai-portal](../ai-portal)은 Cognito가 Entra ID를 OIDC IdP로 federation합니다(`ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`, `ENTRA_OIDC_ISSUER`). 이 Space는 같은 Entra 앱(같은 tenant, 같은 Client ID)을 **Cognito 없이 직접** 연결했습니다.
+
+- 같은 앱을 쓰므로 ai-portal에 로그인하는 사용자가 그대로 들어올 수 있습니다. 반대로 Entra 앱의 사용자 할당을 바꾸면 **두 서비스에 함께 영향**이 갑니다.
+- **Entra 앱 등록에 Redirect URI(Web)를 추가해야 합니다.** 기존 `https://<COGNITO_DOMAIN>/oauth2/idpresponse`는 그대로 두고 아래를 더합니다. 추가 전에는 로그인 후 `redirect_uri` 불일치 오류가 납니다.
+  - `https://b7c38085-9c43-442f-a23d-cedd5a98b00d.aidevops.global.app.aws/authorizer/idp/callback`
+- client secret이 만료되면 ai-portal과 이 Space가 함께 막힙니다. 교체 시 `update-operator-app-idp-config`도 같이 실행하세요.
+
+### 4. 확인과 운영
+
+- 시크릿 창에서 Web App URL을 열어 Entra 로그인으로 이동하는지 확인합니다.
+- secret 교체(만료 전에 수행):
+
+  ```bash
+  aws devops-agent update-operator-app-idp-config \
+    --agent-space-id $SPACE_ID --region us-east-1 --idp-client-secret "$NEW_SECRET"
+  ```
+
+  콘솔에서는 **Access** 탭 → **External Identity Provider Configuration** → **Rotate client secret**입니다.
+- 세션은 최대 8시간이고 설정으로 바꿀 수 없습니다. OIDC refresh token으로 자동 갱신되므로 IdP가 Refresh Token을 발급해야 합니다.
+- 역할: `AIDevOpsOperatorAppAccessPolicy`가 붙은 역할을 사용자가 가정하며, `AgentSpaceId` 태그 조건으로 해당 Space에만 한정됩니다.
+
+### 확인하지 못한 것
+
+- 실제 Entra 로그인 성공 여부(Redirect URI 등록 전이라 아직 시험하지 못함)
+- `iam`을 끌 때 기존 대화 이력·`/chat/…` URL에 미치는 영향
+- 현재 역할 `DevOpsAgentRole-WebappAdmin-my-ops-space`의 신뢰 정책이 IdP 방식에도 맞는지(`iam`용으로 `sts:TagSession`을 넣어 만들었음)
+- Entra에서 필요한 claim(문서 요약본에는 없음)
+- 두 방식이 동시에 켜진 상태에서 사용자가 어느 로그인으로 들어가게 되는지
+
 
 ## FinOps Specialist 연결
 
