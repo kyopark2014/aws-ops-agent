@@ -12,6 +12,7 @@ AWS Ops Agent(구 AWS DevOps Agent)로 시스템의 운영 상태를 조사하�
 - [적용 방법](#적용-방법)
 - [생성과 실행 (코드)](#생성과-실행-코드)
 - [agentic-work에 적용하기](#agentic-work에-적용하기)
+- [운영자 Web App](#운영자-web-app)
 - [FinOps Specialist 연결](#finops-specialist-연결)
 - [설치·삭제 스크립트](#설치삭제-스크립트)
 - [Chat으로 사용하기](#chat으로-사용하기)
@@ -351,6 +352,45 @@ python3 installer.py --daily-check   # 위 옵션까지 포함
 - 알람을 만든 뒤 Trigger로 자동 조사를 확장할 수 있습니다.
 
 ---
+
+## 운영자 Web App
+
+Agent Space마다 하나씩 생기는 웹 UI입니다. 인시던트 조사, Chat, 토폴로지, 개선 권장 사항, Skill·Memory 같은 Knowledge를 여기서 봅니다. `installer.py`가 `enable-operator-app`으로 켭니다.
+
+### URL 구조
+
+| URL | 의미 |
+|---|---|
+| `https://<agentSpaceId>.aidevops.global.app.aws` | 그 Agent Space의 Web App 주소. Space마다 다릅니다. |
+| `…/chat/<executionId>` | Web App 안의 **대화 하나**. `create_chat`이 돌려주는 `executionId`와 같습니다. |
+
+- 현재 주소: `config.json`의 `operator_app_url` 또는 `aws devops-agent get-operator-app --agent-space-id <ID> --region us-east-1`
+- **Agent Space를 삭제하면 Web App URL과 모든 `/chat/…` URL이 함께 사라집니다.** 이전 Space의 URL은 북마크해도 열리지 않으므로, 리전 이전이나 재설치 후에는 새 주소로 바꾸세요.
+- 대화 URL은 그 Space의 대화 이력을 가리킬 뿐, 대화 내용을 담고 있지 않습니다.
+
+### 인증
+
+**URL만 알아서는 사용할 수 없습니다.** 다만 로그인 화면 이전의 정적 페이지(HTML 껍데기)는 인증 없이 내려옵니다. 2026-12-15에 `curl`로 확인했을 때 `/`와 임의의 `/chat/<가짜 ID>` 모두 같은 641바이트 HTML(`200`)을 반환했습니다(S3+CloudFront). 대화·조사 데이터를 가져오는 API 호출 쪽 인증은 실제로 시험하지 않았고, 아래는 공식 문서([IAM / IAM Identity Center / IdP](https://docs.aws.amazon.com/devopsagent/latest/userguide/))의 설명입니다.
+
+| `--auth-flow` | 로그인 방식 | 용도 |
+|---|---|---|
+| `iam` (현재) | AWS 콘솔에 IAM 사용자·역할로 로그인 → Agent Space의 **Operator App** 탭 → **Admin access**. 일회용 로그인 URL로 Web App이 열리고 `DevOpsAgentRole-WebappAdmin-my-ops-space` 역할이 쓰입니다. | 관리자의 초기 설정 |
+| `idc` | IAM Identity Center로 로그인. 사용자·그룹을 Agent Space에 추가해야 합니다. MFA 가능. | **운영 환경 권장** |
+| `idp` | 회사 OIDC IdP(Okta 등)로 로그인 후 Web App으로 돌아옵니다. IdP가 Refresh Token을 발급해야 합니다. | 외부 IdP 사용 시 |
+
+- IAM 방식에서 Web App을 여는 IAM 주체에게는 `aidevops:CreateOneTimeLoginSession`이 필요합니다(`AIDevOpsAgentFullAccess`에 포함).
+- 운영자 역할에는 `AIDevOpsOperatorAppAccessPolicy`가 붙어 있고, `AgentSpaceId` 태그 조건으로 해당 Agent Space에만 권한이 한정됩니다.
+- 세션은 만료됩니다. 만료되면 콘솔의 Operator App 탭에서 다시 **Operator Web App** 링크로 들어갑니다. 세션 시간은 문서에 따라 8시간 또는 30분으로 달리 적혀 있어 확인하지 못했습니다.
+- 403이 나면 관리형 정책 누락, 세션 만료, Agent Space에 추가되지 않은 사용자가 주된 원인입니다.
+- 회사 사용자에게 공유하려면 IAM 대신 `idc` 또는 `idp`로 전환하세요(`aws devops-agent update-operator-app-idp-config` 등).
+
+### 이 repo의 로컬 Chat UI와의 차이
+
+| | 운영자 Web App | 로컬 Chat UI (`./run_local.sh`) |
+|---|---|---|
+| 주소 | `*.aidevops.global.app.aws` | `http://127.0.0.1:8501` |
+| 인증 | 위 IAM / Identity Center / IdP | 없음. **로컬 PC의 AWS 자격 증명**(SigV4)으로 API 호출, `127.0.0.1`만 바인딩 |
+| 기능 | 조사, 토폴로지, 권장 사항, Knowledge, Artifact 패널 | Chat만 |
 
 ## FinOps Specialist 연결
 
