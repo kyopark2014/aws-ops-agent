@@ -543,7 +543,7 @@ finops-agent:GetAgentSpace       # FinOps 전용: 선택한 space 읽기 확인
 
 ### 코드(installer)로는 연결하지 않습니다
 
-2026-12-15 기준 AWS CLI 2.43.7과 boto3 1.44.19의 `devops-agent` 도움말·모델에서 FinOps나 specialist 전용 API를 찾지 못했습니다. 문서는 Specialist 추가에 `aidevops:AssociateService` 권한이 필요하다고만 적고 `serviceId` 값은 밝히지 않습니다. 그래서 [installer.py](installer.py)는 이 단계를 자동화하지 않으며 **콘솔에서 직접 연결**합니다. 값이 공개되면 `associate-service`로 자동화할 수 있는지 확인하세요.
+2026-12-15 기준 AWS CLI 2.43.7과 boto3 1.44.19의 `devops-agent` 도움말·모델에서 FinOps나 specialist 전용 API를 찾지 못했습니다. 문서는 Specialist 추가에 `aidevops:AssociateService` 권한이 필요하다고만 적고 `serviceId` 값은 밝히지 않습니다. 그래서 [installer.py](installer.py)는 이 단계를 자동화하지 않으며 **콘솔에서 직접 연결**합니다. 값이 공개되면 `associate-service`로 자동화할 수 있는지 확인하세요. FinOps 사용자 가이드에도 API·CLI·CloudFormation 언급이 없고, botocore 1.45.0(2026-12-15 기준 최신)의 `devops-agent` 모델 `ServiceId` 목록에 FinOps가 없습니다(`remoteagent`, `agentspace` 등은 FinOps와의 관계가 문서에 없어 시험하지 않았습니다).
 
 ### 권장 시작 순서
 
@@ -738,7 +738,7 @@ Skill("어떻게 하라")과 Memory("무엇을 알고 있다"), Custom Agent(프
 - 체험 기간·월별 포함 시간(조사·채팅 등)이 있다고 안내됩니다. 계정별 자격은 콘솔에서 확인하세요.
 - CloudWatch Logs Insights 등 **연결된 서비스 비용은 별도**입니다. 로그 보존이 없는 그룹을 넓게 조회하면 쿼리 비용이 커질 수 있습니다.
 - `--daily-check`는 자동 실행되므로 켜기 전에 과금을 고려하세요.
-- FinOps Specialist(프리뷰)의 별도 요금은 확인하지 못했습니다. AWS Ops Agent for FinOps의 가격은 해당 서비스 가격 페이지에서 확인하세요.
+- **AWS Ops Agent for FinOps는 프리뷰 기간에 무료입니다**([문서](https://docs.aws.amazon.com/finops-agent/latest/userguide/connecting-to-ops-agent.html)). FinOps Specialist를 통해 Ops Agent 채팅에서 묻는 시간은 위 Ops Agent 요금(agent-second)에 포함될 수 있습니다. 정식 출시 후 요금은 바뀔 수 있습니다.
 
 ---
 
