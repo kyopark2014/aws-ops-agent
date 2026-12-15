@@ -14,7 +14,9 @@ AWS Ops Agent(구 AWS DevOps Agent)로 시스템의 운영 상태를 조사하�
 - [agentic-work에 적용하기](#agentic-work에-적용하기)
 - [운영자 Web App](#운영자-web-app)
 - [Entra-ID 인증](#entra-id-인증)
-- [FinOps Specialist 연결](#finops-specialist-연결)
+- [AWS Ops Agent for FinOps](#aws-ops-agent-for-finops)
+  - [AWS Ops Agent for FinOps란?](#aws-ops-agent-for-finops란)
+  - [FinOps Specialist 연결](#finops-specialist-연결)
 - [설치·삭제 스크립트](#설치삭제-스크립트)
 - [Chat으로 사용하기](#chat으로-사용하기)
 - [대화 히스토리 (short-term memory)](#대화-히스토리-short-term-memory)
@@ -397,7 +399,7 @@ Agent Space마다 하나씩 생기는 웹 UI입니다. 인시던트 조사, Chat
 
 운영자 Web App을 Microsoft Entra ID 로그인으로 보호하려면 인증 방식을 외부 OIDC IdP(`--auth-flow idp`)로 설정합니다. Entra ID는 문서가 예시로 드는 provider입니다. **2026-12-15에 이 Space에 적용했고**(`iam`과 `idp` 동시 활성), 아래는 절차와 확인 내용입니다. 출처: [External IdP 인증 설정](https://docs.aws.amazon.com/devopsagent/latest/userguide/aws-devops-agent-security-setting-up-external-identity-provider-idp-authentication.html)
 
-> 확인 수준: `enable-operator-app` 호출과 `get-operator-app` 결과는 직접 실행해 확인했습니다. **실제 Entra 로그인(브라우저)은 아직 시험하지 못했습니다.** Redirect URI 값은 문서 요약본 기준이라 전체 페이지를 열어 보지 못했습니다.
+> 확인 수준: `enable-operator-app` 호출과 `get-operator-app` 결과는 직접 실행해 확인했습니다. **Entra 브라우저 로그인은 2026-12-16에 사용자가 성공을 확인했습니다**(ai-portal과 같은 Entra 앱에 Redirect URI를 추가한 뒤). 다만 `iam`을 끈 상태나 사용자 할당 제한은 시험하지 않았습니다.
 
 ### 왜 로그인 화면 없이 열렸나
 
@@ -456,9 +458,17 @@ aws devops-agent disable-operator-app --agent-space-id $SPACE_ID --region $REGIO
 [ai-portal](../ai-portal)은 Cognito가 Entra ID를 OIDC IdP로 federation합니다(`ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`, `ENTRA_OIDC_ISSUER`). 이 Space는 같은 Entra 앱(같은 tenant, 같은 Client ID)을 **Cognito 없이 직접** 연결했습니다.
 
 - 같은 앱을 쓰므로 ai-portal에 로그인하는 사용자가 그대로 들어올 수 있습니다. 반대로 Entra 앱의 사용자 할당을 바꾸면 **두 서비스에 함께 영향**이 갑니다.
-- **Entra 앱 등록에 Redirect URI(Web)를 추가해야 합니다.** 기존 `https://<COGNITO_DOMAIN>/oauth2/idpresponse`는 그대로 두고 아래를 더합니다. 추가 전에는 로그인 후 `redirect_uri` 불일치 오류가 납니다.
+- **Entra 앱 등록에 Redirect URI(Web)를 추가해야 합니다.** 기존 `https://<COGNITO_DOMAIN>/oauth2/idpresponse`는 그대로 두고 아래를 더합니다. 추가 전에는 `AADSTS50011`(redirect URI 불일치) 오류가 납니다.
   - `https://b7c38085-9c43-442f-a23d-cedd5a98b00d.aidevops.global.app.aws/authorizer/idp/callback`
 - client secret이 만료되면 ai-portal과 이 Space가 함께 막힙니다. 교체 시 `update-operator-app-idp-config`도 같이 실행하세요.
+
+#### 문제 해결: `AADSTS50011`
+
+로그인하려는 Entra 앱에 Web Redirect URI가 없을 때 나는 오류입니다. 메시지의 `redirect URI`와 `application '<client id>'`를 그대로 확인하세요.
+
+- 오류 메시지의 **application ID와 같은 앱**에 URI를 추가해야 합니다. 같은 이름의 앱 등록이 여러 개 있으면 다른 앱(예: 이 repo에서 겪은 `1b0e0f08-…`)에 추가하고도 같은 오류가 납니다. 실제로 ai-portal이 쓰는 앱은 `aws cognito-idp describe-identity-provider --provider-name EntraID`의 `client_id`로 확인할 수 있습니다.
+- 플랫폼은 **Web**이어야 하고(SPA 아님), 끝에 `/`나 공백이 없어야 합니다.
+- 앱이 실제로 보내는 값은 `curl -sI https://<agentSpaceId>.aidevops.global.app.aws/authorizer/idp/login`의 `location` 헤더에서 `redirect_uri`로 볼 수 있습니다.
 
 ### 4. 확인과 운영
 
@@ -476,18 +486,47 @@ aws devops-agent disable-operator-app --agent-space-id $SPACE_ID --region $REGIO
 
 ### 확인하지 못한 것
 
-- 실제 Entra 로그인 성공 여부(Redirect URI 등록 전이라 아직 시험하지 못함)
 - `iam`을 끌 때 기존 대화 이력·`/chat/…` URL에 미치는 영향
 - 현재 역할 `DevOpsAgentRole-WebappAdmin-my-ops-space`의 신뢰 정책이 IdP 방식에도 맞는지(`iam`용으로 `sts:TagSession`을 넣어 만들었음)
 - Entra에서 필요한 claim(문서 요약본에는 없음)
 - 두 방식이 동시에 켜진 상태에서 사용자가 어느 로그인으로 들어가게 되는지
 
 
-## FinOps Specialist 연결
+
+## AWS Ops Agent for FinOps
+
+### AWS Ops Agent for FinOps란?
+
+AWS Ops Agent for FinOps(구 AWS FinOps Agent)는 **비용·사용량·절감 기회를 다루는 FinOps 전문 Frontier Agent**입니다. 비용을 모니터링하고, 이상 징후를 조사하며, 계정(또는 Organizations 전체)에서 절감 기회를 찾습니다. Amazon Bedrock 기반이며, 프리뷰라 내용이 바뀔 수 있습니다.
+
+출처: [What is AWS Ops Agent for FinOps](https://docs.aws.amazon.com/finops-agent/latest/userguide/what-is.html), [AWS News Blog](https://aws.amazon.com/blogs/aws/aws-ops-agent-for-finops-preview-analyze-costs-across-your-organization-in-aws-organizations-and-ask-cost-questions-from-aws-ops-agent/)
+
+사용 방법은 두 가지입니다.
+
+| 방식 | 설명 |
+|---|---|
+| FinOps 전용 콘솔·웹 앱 | FinOps agent space를 만들고, 채팅·자동화·정기 리포트·Jira/Slack 연동을 직접 사용 |
+| Ops Agent Specialist | Ops Agent Agent Space에 FinOps Specialist를 붙여, 인시던트·배포 중 같은 채팅에서 비용 질문 |
+
+주요 기능은 다음과 같습니다.
+
+- **자연어 비용 질의**: 워크로드·서비스 비용을 Cost and Usage 데이터로 답변
+- **이벤트 기반 조사**: Cost Anomaly Detection·Budgets 알림을 받아 조사 리포트를 Jira/Slack으로 전달
+- **정기 비용 리포트**: 일/주/월 등으로 HTML·PDF·PPT 형식 리포트 스케줄
+- **최적화 기회 한곳 모음**: Cost Optimization Hub·Compute Optimizer 권장 사항을 요약해 Jira 티켓으로 전달
+- **Organizations 전역 조회**: 관리 계정 또는 delegated administrator에서 org 전체 비용·사용량 읽기(신규 계정 자동 포함)
+- **Data Hub 리소스 단위 귀속**: 파이프라인 없이 리소스·팀 단위 비용 귀속과 unit cost 추적
+- **Context files·memory**: 조직 태깅 규칙·팀 구조 등을 올려 답변에 반영하고 세션 간 선호를 기억
+
+에이전트 범위는 **계정 범위(account-scoped)** 또는 **조직 범위(organization-wide)**입니다. 조직 범위는 `AWSServiceRoleForFinOpsAgent` 서비스 연결 역할을 쓰며, 계정 범위는 고객이 만든 agent role로 Cost Explorer 등을 호출합니다. 시작은 us-east-1에서 FinOps 콘솔의 생성 마법사로 agent space를 만드는 것입니다([Creating an agent](https://docs.aws.amazon.com/finops-agent/latest/userguide/creating-an-agent.html)).
+
+이 repo에서는 Ops Agent Agent Space에 Specialist로 연결해 씁니다. 아래가 그 절차입니다.
+
+### FinOps Specialist 연결
 
 AWS Ops Agent for FinOps(비용 전문 agent)를 Agent Space의 **Specialist**로 붙이면, 장애·배포 작업 중 같은 채팅에서 "이 서비스 비용이 얼마야?"를 물을 수 있습니다. 프리뷰이며 내용이 바뀔 수 있습니다. 출처: [FinOps specialist](https://docs.aws.amazon.com/devopsagent/latest/userguide/specialists-finops.html), [Specialists](https://docs.aws.amazon.com/devopsagent/latest/userguide/working-with-devops-agent-specialists-index.html)
 
-### Specialist는 무엇인가
+#### Specialist는 무엇인가
 
 Skill도, 직접 호출하는 별도 agent도 아닙니다. **AWS가 관리하고 업데이트하는 도메인 전문 agent**이며, 해당 도메인 질문이 오면 Ops Agent가 자동으로 질문을 넘기고 답을 받아 자기 답변에 씁니다.
 
@@ -501,7 +540,7 @@ Skill도, 직접 호출하는 별도 agent도 아닙니다. **AWS가 관리하�
 - 답변은 **FinOps agent space의 권한**으로 만들어집니다. Specialist는 AWS 리소스를 변경하지 않습니다.
 - 따라서 **FinOps agent space가 먼저 있어야** 합니다. Ops Agent가 대신 만들어 주지 않습니다.
 
-### 요건과 제약
+#### 요건과 제약
 
 | 항목 | 내용 |
 |---|---|
@@ -513,7 +552,7 @@ Skill도, 직접 호출하는 별도 agent도 아닙니다. **AWS가 관리하�
 | 고객 관리형 KMS | 사용 가능. FinOps 대화는 KMS가 아닌 서비스 관리형 키로 저장 |
 | 삭제 | Specialist를 제거해도 FinOps agent space는 삭제되지 않음 |
 
-### 필요한 IAM 권한
+#### 필요한 IAM 권한
 
 Specialist를 추가·제거하는 IAM identity(관리자)에게 필요합니다. `AIDevOpsAgentFullAccess` 관리형 정책에 앞의 세 가지가 포함됩니다.
 
@@ -525,7 +564,7 @@ finops-agent:ListAgentSpaces     # FinOps 전용: 콘솔 목록 조회
 finops-agent:GetAgentSpace       # FinOps 전용: 선택한 space 읽기 확인
 ```
 
-### 연결 순서
+#### 연결 순서
 
 1. **FinOps agent space 만들기** (us-east-1, 같은 계정)
    - AWS Ops Agent for FinOps 콘솔에서 **계정 범위** 에이전트를 **자동 역할** 옵션으로 만듭니다. ([Creating an agent](https://docs.aws.amazon.com/finops-agent/latest/userguide/creating-an-agent.html))
@@ -541,11 +580,11 @@ finops-agent:GetAgentSpace       # FinOps 전용: 선택한 space 읽기 확인
 
 변경은 Specialists 행 선택 → **Edit** → 다른 FinOps agent space 선택 → **Save**, 제거는 행 선택 → **Remove**입니다.
 
-### 코드(installer)로는 연결하지 않습니다
+#### 코드(installer)로는 연결하지 않습니다
 
 2026-12-15 기준 AWS CLI 2.43.7과 boto3 1.44.19의 `devops-agent` 도움말·모델에서 FinOps나 specialist 전용 API를 찾지 못했습니다. 문서는 Specialist 추가에 `aidevops:AssociateService` 권한이 필요하다고만 적고 `serviceId` 값은 밝히지 않습니다. 그래서 [installer.py](installer.py)는 이 단계를 자동화하지 않으며 **콘솔에서 직접 연결**합니다. 값이 공개되면 `associate-service`로 자동화할 수 있는지 확인하세요. FinOps 사용자 가이드에도 API·CLI·CloudFormation 언급이 없고, botocore 1.45.0(2026-12-15 기준 최신)의 `devops-agent` 모델 `ServiceId` 목록에 FinOps가 없습니다(`remoteagent`, `agentspace` 등은 FinOps와의 관계가 문서에 없어 시험하지 않았습니다).
 
-### 권장 시작 순서
+#### 권장 시작 순서
 
 1. us-east-1의 FinOps 콘솔에서 계정 범위 에이전트를 자동 역할로 만듭니다.
 2. FinOps 웹 앱에서 간단한 비용 질의를 해 보고 Context files를 올립니다.
