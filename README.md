@@ -14,6 +14,7 @@ AWS Ops Agent(구 AWS DevOps Agent)로 시스템의 운영 상태를 조사하�
 - [agentic-work에 적용하기](#agentic-work에-적용하기)
 - [운영자 Web App](#운영자-web-app)
 - [Entra-ID 인증](#entra-id-인증)
+- [접근 제한](#접근-제한)
 - [AWS Ops Agent for FinOps](#aws-ops-agent-for-finops)
   - [AWS Ops Agent for FinOps란?](#aws-ops-agent-for-finops란)
   - [FinOps Specialist 연결](#finops-specialist-연결)
@@ -354,6 +355,26 @@ python3 installer.py --daily-check   # 위 옵션까지 포함
 - **Chat으로 직접 질문**하는 방식부터 시작하세요. 예: "service-for-agentic-work의 최근 1시간 오류 로그를 요약해 줘."
 - 알람을 만든 뒤 Trigger로 자동 조사를 확장할 수 있습니다.
 
+
+### AgentCore 조회 권한
+
+`AIDevOpsAgentAccessPolicy`에는 AgentCore 리소스를 조회하는 권한이 없습니다. 에이전트가 조사하면 `bedrock-agentcore:List*`가 `AccessDenied`로 거부되어, Runtime의 컨테이너 이미지·프로토콜(HTTP, MCP)·인증 방식·네트워크 모드·엔드포인트·실행 역할과 Gateway, Memory, Code Interpreter, Browser를 확인하지 못합니다. 에이전트가 거부된 액션을 알려 준 순서대로 추가했습니다(2026-12-16).
+
+`installer.py`는 에이전트 역할 `DevOpsAgentRole-AgentSpace-my-ops-space`에 읽기 전용 인라인 정책 `AllowAgentCoreRuntimeRead`를 붙입니다(`AGENTCORE_READ_ACTIONS`). 기존 역할에는 같은 정책을 직접 반영했습니다. 정책 이름은 처음 Runtime만 열었을 때의 이름을 그대로 쓰며, 내용은 아래 전체입니다.
+
+| 리소스 | 허용 (`bedrock-agentcore:`) |
+|---|---|
+| Runtime | `ListAgentRuntimes`, `GetAgentRuntime`, `ListAgentRuntimeVersions`, `ListAgentRuntimeEndpoints`, `GetAgentRuntimeEndpoint` |
+| Gateway | `ListGateways`, `GetGateway`, `ListGatewayTargets`, `GetGatewayTarget` |
+| Memory | `ListMemories`, `GetMemory` |
+| Code Interpreter | `ListCodeInterpreters`, `GetCodeInterpreter` |
+| Browser | `ListBrowsers`, `GetBrowser` |
+
+- 요청받은 `List*`에 상세 조회 `Get*`를 짝지어 넣었습니다. `List`만으로는 이름과 ID 정도만 나와 구성을 볼 수 없기 때문입니다. Gateway는 연결된 도구 목록을 보려고 `*GatewayTarget`도 넣었습니다.
+- **일부러 뺀 것:** `Create*`, `Update*`, `Delete*`, `InvokeAgentRuntime`, 그리고 자격 증명을 다루는 `Get*CredentialProvider`, `GetTokenVault`, `GetResourcePolicy`입니다. 시뮬레이션에서 `DeleteGateway`, `DeleteMemory`, `GetOauth2CredentialProvider`, `InvokeAgentRuntime`이 모두 `implicitDeny`임을 확인했습니다.
+- `Resource`는 `*`라서 이 계정의 모든 AgentCore 리소스(agentic-work 외 서비스 포함)의 구성이 보입니다. 이미지 URI, 실행 역할, Gateway 대상 설정 같은 값이 에이전트 답변에 인용될 수 있으니 민감한 값은 환경변수에 넣지 마세요.
+- Evaluation, Policy, Registry, Harness 등 다른 AgentCore 리소스는 조사에 필요해 거부되면 같은 방식으로 읽기 권한만 추가하세요.
+
 ---
 
 ## 운영자 Web App
@@ -492,6 +513,69 @@ aws devops-agent disable-operator-app --agent-space-id $SPACE_ID --region $REGIO
 - 두 방식이 동시에 켜진 상태에서 사용자가 어느 로그인으로 들어가게 되는지
 
 
+
+## 접근 제한
+
+"이 agent를 VPC로 접근 제한할 수 있는가"에 대한 검토 결과입니다. **운영자 Web App(브라우저)을 VPC나 IP로 제한한다는 문서 근거는 찾지 못했습니다.** 제한할 수 있는 것은 API 호출 경로와 인증 쪽입니다. 이 섹션은 검토 결과이며 **아직 어떤 제한도 적용하지 않았습니다.** (2026-12-16 기준, 출처: [VPC endpoints (PrivateLink)](https://docs.aws.amazon.com/devopsagent/latest/userguide/aws-devops-agent-security-vpc-endpoints-aws-privatelink.html), [Privately hosted tools](https://docs.aws.amazon.com/devopsagent/latest/userguide/configuring-integrations-and-knowledge-connecting-to-privately-hosted-tools.html))
+
+### 접속 경로별 정리
+
+| 접속 경로 | VPC 제한 | 근거 |
+|---|---|---|
+| **운영자 Web App** (`*.aidevops.global.app.aws`) | **불확실, 문서에 없음** | PrivateLink 대상은 `aidevops`, `aidevops-dataplane`, `event-ai` 세 가지뿐이고 웹 앱 도메인은 없습니다. 소스 IP 제한 방법도 찾지 못했습니다. |
+| **API 호출** (`create_chat`, `send_message`, 로컬 UI 등) | **가능** | VPC 인터페이스 엔드포인트(PrivateLink)가 있습니다. |
+| **Agent → 사내망 도구** (outbound) | 가능 | Private Connection(VPC Lattice). 방향이 반대라 접속 제한과는 무관합니다. |
+
+### VPC 인터페이스 엔드포인트
+
+| 용도 | 서비스 이름 |
+|---|---|
+| 제어 평면 API | `com.amazonaws.<region>.aidevops`, `cp.aidevops.<region>.api.aws` |
+| 런타임(데이터 평면) | `com.amazonaws.<region>.aidevops-dataplane`, `dp.aidevops.<region>.api.aws` |
+| 웹훅 이벤트 | `event-ai.<region>.api.aws` |
+
+- us-east-1에서 `aws ec2 describe-vpc-endpoint-services`로 `com.amazonaws.us-east-1.aidevops`와 `com.amazonaws.us-east-1.aidevops-dataplane`이 실제로 조회됨을 확인했습니다. 나머지 이름은 문서 기준이며 조회하지 않았습니다.
+- 생성은 표준 EC2 명령입니다. 이 명령은 문서에서 복사한 것이 아니라 일반 문법으로 작성했고 실행해 보지 않았습니다.
+
+  ```bash
+  aws ec2 create-vpc-endpoint --vpc-endpoint-type Interface \
+    --vpc-id <VPC_ID> --subnet-ids <SUBNET_ID> --security-group-ids <SG_ID> \
+    --service-name com.amazonaws.us-east-1.aidevops --region us-east-1
+  ```
+
+- **엔드포인트를 만들어도 인터넷 경로가 자동으로 막히지 않습니다.** "이 VPC에서 온 요청만" 허용하려면 사용자·역할 정책에 `aws:SourceVpc` 또는 `aws:SourceVpce` 조건을 따로 걸어야 합니다. 이 서비스가 해당 조건 키를 지원하는지는 문서로 확인하지 못했고 시험하지 않았습니다.
+- 문서에 나오는 조건 키는 서비스 주체 신뢰 정책의 `aws:SourceAccount`, `aws:SourceArn`(confused deputy 방지), 운영자 역할의 `aws:PrincipalTag/AgentSpaceId`뿐입니다.
+
+### Web App은 왜 제한하기 어려운가
+
+- 2026-12-15에 `curl`로 확인했을 때 로그인 없이 `/`와 임의의 `/chat/…`가 같은 정적 HTML을 `200`으로 반환했습니다(S3+CloudFront). 페이지 자체는 네트워크로 막을 수 없고, 막을 수 있는 것은 그 뒤의 API 호출과 로그인입니다.
+- 웹 앱이 쓰는 API가 PrivateLink를 지나가는지는 문서에 없습니다. 웹 앱을 사내망 전용으로 만들려면 AWS Support나 계정팀에 먼저 확인하세요.
+
+### Private Connection은 접속 제한이 아닙니다
+
+`create-private-connection`(`aws devops-agent private-connection` 계열)은 **Agent가 VPC 안의 도구로 나가는 방향**입니다. 사내 MCP 서버, 자체 호스팅 Grafana·Splunk, GitHub Enterprise Server 같은 곳에 인터넷 노출 없이 접근하게 해 줍니다.
+
+- VPC Lattice를 쓰며, VPC·서브넷·보안 그룹을 주면 서비스가 관리하는 Resource Gateway(`aidevops-<name>`)를 만들고 대상 IP·DNS와 포트로 라우팅합니다.
+- VPC 안에서만 풀리는 호스트명은 `dnsResolution: IN_VPC`로 지정합니다. 포트 범위는 생성 후 바꿀 수 없습니다.
+- 반대 방향(사내 도구 → Ops Agent, 예: 웹훅)은 위 `event-ai` 인터페이스 엔드포인트로 AWS 네트워크 안에서 처리됩니다.
+
+### 현실적인 제한 방법
+
+| 우선순위 | 방법 | 비고 |
+|---|---|---|
+| 1 | **`iam` 방식 끄기** | `aws devops-agent disable-operator-app --agent-space-id <ID> --auth-flow iam --region us-east-1`. 이 경로는 AWS 콘솔 IAM 로그인으로 들어오므로 Entra 제한을 우회합니다. 끄면 콘솔의 Admin access도 사라집니다. |
+| 2 | **Entra 접근 제어** | 엔터프라이즈 앱을 **할당된 사용자만 허용**으로 두고, 조건부 액세스로 허용 네트워크·준수 기기를 요구합니다. VPC 제한에 가장 가까운 현실적인 대안입니다. Entra 측 기능이며 이 세션에서는 시험하지 않았습니다. |
+| 3 | **API 경로 VPC 제한** | `aidevops` / `aidevops-dataplane` 인터페이스 엔드포인트 + 엔드포인트 정책 + `aws:SourceVpc` 조건. 로컬 UI·사내 포털의 `send_message` 경로에 해당하며 조건 키 지원은 시험이 필요합니다. |
+
+- **Entra 앱을 ai-portal과 공유**하므로 사용자 할당과 조건부 액세스를 바꾸면 ai-portal에도 영향이 갑니다. 앱을 분리하려면 새 Entra 앱 등록과 Redirect URI, client secret이 필요합니다.
+- 로컬 Chat UI(`./run_local.sh`)는 `127.0.0.1`만 바인딩하고 로컬 PC의 AWS 자격 증명으로 SigV4 호출합니다. 네트워크 제한은 그 자격 증명의 IAM 정책과 API 경로에서 정해집니다.
+
+### 확인하지 못한 것
+
+- 웹 앱의 API 호출이 PrivateLink를 통과하는지, 웹 앱 도메인을 사설 경로로 제한할 수 있는지
+- 이 서비스가 `aws:SourceVpc`, `aws:SourceVpce`, `aws:SourceIp` 조건 키를 평가하는지
+- `iam`을 끈 뒤 Entra 로그인이 계속 되는지, 기존 `/chat/…` URL과 대화 이력이 유지되는지
+- Entra 조건부 액세스가 이 앱의 OIDC 흐름에 의도대로 적용되는지
 
 ## AWS Ops Agent for FinOps
 

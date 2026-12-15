@@ -122,7 +122,8 @@ def trust_policy(account_id: str, extra_actions: Optional[List[str]] = None) -> 
 
 
 def ensure_role(iam, role_name: str, trust: Dict[str, Any], managed_policy: str,
-                inline: Optional[Dict[str, Any]] = None, description: str = "") -> bool:
+                inline: Optional[Dict[str, Any]] = None, description: str = "",
+                extra_inline: Optional[Dict[str, Dict[str, Any]]] = None) -> bool:
     """Create or refresh a role. Returns True when it was newly created."""
     created = False
     try:
@@ -145,6 +146,8 @@ def ensure_role(iam, role_name: str, trust: Dict[str, Any], managed_policy: str,
             PolicyName="AllowCreateServiceLinkedRoles",
             PolicyDocument=json.dumps(inline),
         )
+    for policy_name, document in (extra_inline or {}).items():
+        iam.put_role_policy(RoleName=role_name, PolicyName=policy_name, PolicyDocument=json.dumps(document))
     return created
 
 
@@ -161,6 +164,42 @@ def service_linked_role_policy(account_id: str) -> Dict[str, Any]:
                     "resource-explorer-2.amazonaws.com/AWSServiceRoleForResourceExplorer"
                 ],
             }
+        ],
+    }
+
+
+AGENTCORE_READ_ACTIONS = [
+    # Runtime
+    "bedrock-agentcore:ListAgentRuntimes",
+    "bedrock-agentcore:GetAgentRuntime",
+    "bedrock-agentcore:ListAgentRuntimeVersions",
+    "bedrock-agentcore:ListAgentRuntimeEndpoints",
+    "bedrock-agentcore:GetAgentRuntimeEndpoint",
+    # Gateway
+    "bedrock-agentcore:ListGateways",
+    "bedrock-agentcore:GetGateway",
+    "bedrock-agentcore:ListGatewayTargets",
+    "bedrock-agentcore:GetGatewayTarget",
+    # Memory, Code Interpreter, Browser
+    "bedrock-agentcore:ListMemories",
+    "bedrock-agentcore:GetMemory",
+    "bedrock-agentcore:ListCodeInterpreters",
+    "bedrock-agentcore:GetCodeInterpreter",
+    "bedrock-agentcore:ListBrowsers",
+    "bedrock-agentcore:GetBrowser",
+]
+
+
+def agentcore_read_policy() -> Dict[str, Any]:
+    """AIDevOpsAgentAccessPolicy cannot list/describe AgentCore resources; add read-only access.
+
+    Deliberately excluded: credential providers, token vault, resource policies, and every
+    Create/Update/Delete/Invoke action.
+    """
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {"Sid": "AgentCoreReadOnly", "Effect": "Allow", "Action": AGENTCORE_READ_ACTIONS, "Resource": "*"}
         ],
     }
 
@@ -389,6 +428,7 @@ def main():
     created = ensure_role(
         iam, names.space_role, trust_policy(account_id), AGENT_ACCESS_POLICY,
         inline=service_linked_role_policy(account_id),
+        extra_inline={"AllowAgentCoreRuntimeRead": agentcore_read_policy()},
         description=f"AWS Ops Agent space role for {names.app}",
     )
     if not args.no_operator_app:
