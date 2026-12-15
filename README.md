@@ -1,6 +1,6 @@
 # AWS Ops Agent
 
-AWS Ops Agent(구 AWS DevOps Agent)로 시스템의 운영 상태를 조사하고, 채팅으로 질의하며, agentic-work 배포에 연결하는 방법을 정리합니다.
+AWS Ops Agent(구 AWS DevOps Agent)로 시스템의 운영 상태를 조사하고, 채팅으로 질의하며, agentic-work 배포에 연결하는 방법을 정리합니다. 계정 전체를 감시하는 Agent Space(`my-ops-space`)를 us-east-1에 만들고, FinOps Specialist를 붙입니다.
 
 참고 노트: [AWS Ops Agent 활용](https://vault.my-agentic-ai.click/s/p_jJ8bYhc1qaqD0OzKy2TCAK)
 
@@ -12,6 +12,7 @@ AWS Ops Agent(구 AWS DevOps Agent)로 시스템의 운영 상태를 조사하�
 - [적용 방법](#적용-방법)
 - [생성과 실행 (코드)](#생성과-실행-코드)
 - [agentic-work에 적용하기](#agentic-work에-적용하기)
+- [FinOps Specialist 연결](#finops-specialist-연결)
 - [설치·삭제 스크립트](#설치삭제-스크립트)
 - [Chat으로 사용하기](#chat으로-사용하기)
 - [대화 히스토리 (short-term memory)](#대화-히스토리-short-term-memory)
@@ -97,7 +98,8 @@ aws devops-agent help
 - 서울(`ap-northeast-2`)을 포함해 여러 리전에서 사용할 수 있습니다. 국내 데이터 보관이 필요하면 서울을 선택하세요.
 - **한 리전의 Agent Space로 계정의 모든 리전 리소스를 모니터링**할 수 있습니다. 리전마다 Agent Space를 만들 필요는 없습니다.
 - Networking specialist(프리뷰)는 서울 미지원, FinOps specialist(프리뷰)는 us-east-1만 지원합니다.
-- 이 repo의 installer 기본 리전은 **us-west-2**입니다(아래 [설치·삭제 스크립트](#설치삭제-스크립트)).
+- **Agent Space의 리전은 변경할 수 없습니다.** 다른 리전으로 옮기려면 새 리전에 새로 만들고 기존 Space를 삭제해야 하며, 대화·조사 이력은 옮겨지지 않습니다.
+- 이 repo의 installer는 FinOps specialist 요건 때문에 Agent Space를 **us-east-1**에 만듭니다. 모니터링 대상 앱(ECS, AgentCore, Lambda, 로그)은 **us-west-2**에서 찾습니다. 코드에서는 `region`(Space)과 `app_region`(앱)으로 구분합니다([설치·삭제 스크립트](#설치삭제-스크립트)).
 
 ### 설정 단계
 
@@ -125,7 +127,7 @@ aws devops-agent help
 정확한 신뢰 정책 JSON은 공식 CLI 온보딩 가이드와 `aws devops-agent <command> help`를 확인하세요. 흐름만 요약합니다.
 
 ```bash
-REGION=us-west-2   # 또는 ap-northeast-2
+REGION=us-east-1   # FinOps specialist를 쓸 계획이면 us-east-1 (아니면 ap-northeast-2 등)
 ACCOUNT_ID=<ACCOUNT_ID>
 
 # ① Agent Space Role (trust: aidevops.amazonaws.com + SourceAccount/SourceArn)
@@ -142,8 +144,8 @@ aws iam attach-role-policy --role-name DevOpsAgentRole-WebappAdmin \
   --policy-arn arn:aws:iam::aws:policy/AIDevOpsOperatorAppAccessPolicy
 
 # ③ Agent Space
-aws devops-agent create-agent-space --name "agentic-work" \
-  --description "Operations check for agentic-work" --region $REGION
+aws devops-agent create-agent-space --name "my-ops-space" \
+  --description "Account-wide operations monitoring" --region $REGION
 SPACE_ID=<AGENT_SPACE_ID>
 
 # ④ 계정 연결 (monitor)
@@ -171,17 +173,17 @@ Web App URL 형식: `https://<agentSpaceId>.aidevops.global.app.aws`
 ```python
 import boto3
 
-REGION = "us-west-2"
+REGION = "us-east-1"  # Agent Space 리전 (모니터링 대상 앱은 다른 리전이어도 됩니다)
 ACCOUNT_ID = "123456789012"
-SPACE_ROLE = f"arn:aws:iam::{ACCOUNT_ID}:role/DevOpsAgentRole-AgentSpace-agentic-work"
-OP_ROLE = f"arn:aws:iam::{ACCOUNT_ID}:role/DevOpsAgentRole-WebappAdmin-agentic-work"
+SPACE_ROLE = f"arn:aws:iam::{ACCOUNT_ID}:role/DevOpsAgentRole-AgentSpace-my-ops-space"
+OP_ROLE = f"arn:aws:iam::{ACCOUNT_ID}:role/DevOpsAgentRole-WebappAdmin-my-ops-space"
 
 ops = boto3.client("devops-agent", region_name=REGION)
 
 # 1) Agent Space 생성 (에이전트의 작업 범위)
 space = ops.create_agent_space(
-    name="agentic-work",
-    description="Operations monitoring for agentic-work",
+    name="my-ops-space",
+    description="Account-wide operations monitoring",
     awsSourceMode="standalone",
 )
 space_id = space["agentSpace"]["agentSpaceId"]
@@ -248,7 +250,7 @@ python3 installer.py             # 위 단계를 모두 수행
 ```python
 import boto3
 
-REGION = "us-west-2"
+REGION = "us-east-1"
 SPACE_ID = "<AGENT_SPACE_ID>"  # config.json 또는 installer 출력값
 USER_ID = "local-user"         # [a-zA-Z0-9_.-]+ 만 허용
 
@@ -350,9 +352,81 @@ python3 installer.py --daily-check   # 위 옵션까지 포함
 
 ---
 
+## FinOps Specialist 연결
+
+AWS Ops Agent for FinOps(비용 전문 agent)를 Agent Space의 **Specialist**로 붙이면, 장애·배포 작업 중 같은 채팅에서 "이 서비스 비용이 얼마야?"를 물을 수 있습니다. 프리뷰이며 내용이 바뀔 수 있습니다. 출처: [FinOps specialist](https://docs.aws.amazon.com/devopsagent/latest/userguide/specialists-finops.html), [Specialists](https://docs.aws.amazon.com/devopsagent/latest/userguide/working-with-devops-agent-specialists-index.html)
+
+### Specialist는 무엇인가
+
+Skill도, 직접 호출하는 별도 agent도 아닙니다. **AWS가 관리하고 업데이트하는 도메인 전문 agent**이며, 해당 도메인 질문이 오면 Ops Agent가 자동으로 질문을 넘기고 답을 받아 자기 답변에 씁니다.
+
+| 구분 | Skill | Custom Agent | Specialist |
+|---|---|---|---|
+| 정체 | 사용자가 쓰는 지침서(`SKILL.md`) | 사용자가 만드는 프롬프트·도구 묶음 | AWS가 관리하는 agent |
+| 호출 | 에이전트가 필요할 때 로드 | Trigger 또는 지정 실행 | 도메인 질문이면 **자동 위임** |
+| 동작 범위 | Ops Agent 안 | Ops Agent 안 | 별도 FinOps agent space로 질문 전달 |
+
+- 사용 가능한 Specialist: Networking(프리뷰), FinOps(프리뷰), Well-Architected optimization.
+- 답변은 **FinOps agent space의 권한**으로 만들어집니다. Specialist는 AWS 리소스를 변경하지 않습니다.
+- 따라서 **FinOps agent space가 먼저 있어야** 합니다. Ops Agent가 대신 만들어 주지 않습니다.
+
+### 요건과 제약
+
+| 항목 | 내용 |
+|---|---|
+| 리전 | Agent Space가 **us-east-1** (프리뷰) |
+| 계정·리전 | FinOps agent space는 Agent Space와 **같은 계정, 같은 리전** |
+| 연결 수 | Agent Space 하나는 FinOps agent space **하나**에만 연결. 여러 Agent Space가 같은 FinOps agent space를 공유하는 것은 가능 |
+| 지원 범위 | Preview에서는 **채팅만**. 자동화, 정기 리포트, 컨텍스트 파일은 FinOps 웹 앱에서 설정 |
+| Slack·Jira | Ops Agent와 FinOps가 **서로 별개**라 각각 연동 |
+| 고객 관리형 KMS | 사용 가능. FinOps 대화는 KMS가 아닌 서비스 관리형 키로 저장 |
+| 삭제 | Specialist를 제거해도 FinOps agent space는 삭제되지 않음 |
+
+### 필요한 IAM 권한
+
+Specialist를 추가·제거하는 IAM identity(관리자)에게 필요합니다. `AIDevOpsAgentFullAccess` 관리형 정책에 앞의 세 가지가 포함됩니다.
+
+```text
+aidevops:ListAssociations
+aidevops:AssociateService
+aidevops:DisassociateService
+finops-agent:ListAgentSpaces     # FinOps 전용: 콘솔 목록 조회
+finops-agent:GetAgentSpace       # FinOps 전용: 선택한 space 읽기 확인
+```
+
+### 연결 순서
+
+1. **FinOps agent space 만들기** (us-east-1, 같은 계정)
+   - AWS Ops Agent for FinOps 콘솔에서 **계정 범위** 에이전트를 **자동 역할** 옵션으로 만듭니다. ([Creating an agent](https://docs.aws.amazon.com/finops-agent/latest/userguide/creating-an-agent.html))
+   - FinOps 웹 앱에서 간단한 비용 질의로 먼저 확인하고, Context files로 태깅 규칙과 팀 구조를 알려 줍니다.
+2. **Specialist 추가** (기존 Agent Space)
+   1. [Ops Agent 콘솔](https://console.aws.amazon.com/devops-agent/)에서 Agent Space를 열고 **Capabilities** 탭을 선택합니다.
+   2. **Specialists** 섹션의 **AWS Ops Agent for FinOps** 행에서 **Add**를 선택합니다.
+   3. FinOps agent space가 없으면 **Create new**로 만들고, 대화상자로 돌아와 **Refresh**를 누릅니다.
+   4. **FinOps agent space**를 고르고 **Add**를 선택합니다.
+   5. 상태가 **Pending**에서 **Active**로 바뀌면 사용할 수 있습니다. **Broken**이면 상태를 눌러 원인을 보고 **Retry**합니다.
+3. Agent Space를 새로 만드는 중이라면 생성 마법사의 **Specialists** 섹션에서 **AWS Ops Agent for FinOps**를 선택해도 됩니다.
+4. **확인**: 운영자 Web App이나 로컬 UI에서 "service-for-agentic-work 비용이 얼마야?"와 "ECS가 정상이야?"를 한 대화에서 묻습니다.
+
+변경은 Specialists 행 선택 → **Edit** → 다른 FinOps agent space 선택 → **Save**, 제거는 행 선택 → **Remove**입니다.
+
+### 코드(installer)로는 연결하지 않습니다
+
+2026-12-15 기준 AWS CLI 2.43.7과 boto3 1.44.19의 `devops-agent` 도움말·모델에서 FinOps나 specialist 전용 API를 찾지 못했습니다. 문서는 Specialist 추가에 `aidevops:AssociateService` 권한이 필요하다고만 적고 `serviceId` 값은 밝히지 않습니다. 그래서 [installer.py](installer.py)는 이 단계를 자동화하지 않으며 **콘솔에서 직접 연결**합니다. 값이 공개되면 `associate-service`로 자동화할 수 있는지 확인하세요.
+
+### 권장 시작 순서
+
+1. us-east-1의 FinOps 콘솔에서 계정 범위 에이전트를 자동 역할로 만듭니다.
+2. FinOps 웹 앱에서 간단한 비용 질의를 해 보고 Context files를 올립니다.
+3. Slack이나 Jira를 연동하고, Cost Anomaly 이벤트 자동화와 주간 리포트 스케줄을 FinOps 웹 앱에서 설정합니다.
+4. 여러 계정을 봐야 하면 조직 전체 에이전트로 확장합니다.
+5. 이미 Ops Agent를 쓰고 있다면 위 순서로 FinOps Specialist를 연결합니다.
+
+---
+
 ## 설치·삭제 스크립트
 
-이 repo의 `installer.py` / `uninstaller.py`는 위 CLI 온보딩을 boto3로 옮긴 것입니다. 기본 대상은 agentic-work, 리전은 us-west-2입니다.
+이 repo의 `installer.py` / `uninstaller.py`는 위 CLI 온보딩을 boto3로 옮긴 것입니다. Agent Space 이름(`space_name`)은 `my-ops-space`이고, 감시는 계정 전체입니다. `agentic-work`는 skill이 안내하는 앱 이름(`--app-name`)일 뿐 Space 이름이 아닙니다. Agent Space 리전(`region`)은 us-east-1, 앱 탐색 리전(`app_region`)은 us-west-2입니다.
 
 ```bash
 python3 installer.py --dry-run      # 리소스 탐색·계획만 출력 (생성 없음)
@@ -364,9 +438,9 @@ python3 uninstaller.py              # 확인 후 삭제 (--yes, --keep-roles 옵
 
 설치 단계(모두 멱등):
 
-1. Agent Space 역할 `DevOpsAgentRole-AgentSpace-agentic-work`
-2. 운영자 앱 역할 `DevOpsAgentRole-WebappAdmin-agentic-work`
-3. Agent Space 생성 (`standalone`)
+1. Agent Space 역할 `DevOpsAgentRole-AgentSpace-my-ops-space`
+2. 운영자 앱 역할 `DevOpsAgentRole-WebappAdmin-my-ops-space`
+3. Agent Space `my-ops-space` 생성 (`standalone`, `--space-name`으로 변경)
 4. 이 계정을 `monitor`로 연결·검증
 5. 운영자 앱 활성화(IAM)
 6. skill `agentic-work-operations` 등록 (ECS/AgentCore/Lambda/로그를 설치 시점에 기록)
@@ -374,6 +448,10 @@ python3 uninstaller.py              # 확인 후 삭제 (--yes, --keep-roles 옵
 
 삭제 순서: 트리거 → asset → 운영자 앱 비활성화 → Agent Space → IAM 역할 → 로컬 `config.json`.  
 Agent Space를 지우면 **대화·조사 이력이 복구되지 않습니다.** UI 서버는 삭제 전에 종료하세요.
+
+- asset에는 installer가 만든 skill 외에 서비스가 자동 생성한 샘플 skill, memory(`overview`, `components/*`), artifact도 있어 함께 삭제됩니다. `memory_store`는 삭제 시 `ValidationException`이 나지만 Space 삭제로 함께 정리됩니다.
+- 리전을 바꿀 때(예: us-west-2 → us-east-1)는 **기존 리전에서 `uninstaller.py`를 먼저** 실행하고, `installer.py`의 `region`을 바꾼 뒤 설치합니다. `uninstaller.py`는 `region`과 `config.json`의 `space_name`(없으면 `my-ops-space`)을 기준으로 지우므로 리전을 바꾸기 전에 실행해야 합니다. 같은 이름의 IAM 역할을 다시 만들므로 순서를 지켜야 합니다.
+- FinOps Specialist 연결은 콘솔에서 하므로 installer가 만들지 않으며, Space를 삭제하면 연결도 함께 사라집니다. FinOps agent space는 삭제되지 않습니다.
 
 ---
 
@@ -385,7 +463,7 @@ Chat을 쓰는 방법은 여러 가지입니다.
 |---|---|---|
 | Ops Agent Web App Chat | 없음 | 운영자 기본 UI (Artifact 패널 포함) |
 | Slack 양방향 | 없음 | 팀 채널에서 `@AWS DevOps Agent`로 요청 (비공개 채널) |
-| 이 repo 로컬 Chat UI | 있음 | agentic-work와 같은 모양의 로컬 화면 |
+| 이 repo 로컬 Chat UI | 있음 | agentic-work 앱과 같은 모양의 로컬 화면 |
 | SendMessage API / A2A·MCP | 있음 | 사내 포털·다른 에이전트·IDE 연동 |
 
 ### 로컬 Chat UI (`application/`)
@@ -529,6 +607,7 @@ Skill("어떻게 하라")과 Memory("무엇을 알고 있다"), Custom Agent(프
 - 체험 기간·월별 포함 시간(조사·채팅 등)이 있다고 안내됩니다. 계정별 자격은 콘솔에서 확인하세요.
 - CloudWatch Logs Insights 등 **연결된 서비스 비용은 별도**입니다. 로그 보존이 없는 그룹을 넓게 조회하면 쿼리 비용이 커질 수 있습니다.
 - `--daily-check`는 자동 실행되므로 켜기 전에 과금을 고려하세요.
+- FinOps Specialist(프리뷰)의 별도 요금은 확인하지 못했습니다. AWS Ops Agent for FinOps의 가격은 해당 서비스 가격 페이지에서 확인하세요.
 
 ---
 

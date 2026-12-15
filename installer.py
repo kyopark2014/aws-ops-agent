@@ -3,17 +3,21 @@
 AWS Ops Agent Installer using boto3.
 
 Creates an AWS Ops Agent (formerly AWS DevOps Agent; the API is still `devops-agent`)
-that can monitor the agentic-work deployment in this account:
+that monitors this whole account (the agentic-work app is the example the skill describes).
+The Agent Space lives in us-east-1 (required by the FinOps specialist); the monitored app is
+looked up in app_region (us-west-2). Steps:
 
     1. IAM role for the Agent Space      (trust: aidevops.amazonaws.com)
     2. IAM role for the operator web app (trust: aidevops.amazonaws.com)
-    3. Agent Space
+    3. Agent Space ("my-ops-space", change with --space-name)
     4. Association of this AWS account   (accountType "monitor") + validation
     5. Operator web app (IAM auth flow)
     6. A "skill" asset that tells the agent which agentic-work resources exist
        (ECS service, log groups, AgentCore runtime, Lambda), discovered at install time
     7. (opt-in) a daily scheduled check with a custom agent   -> --daily-check
 
+The FinOps specialist is NOT created here: no API/CLI for it exists yet, so add it in the
+console (Agent Space > Capabilities > Specialists). See README.md.
 Style follows agentic-work/installer.py. Remove everything with uninstaller.py.
 
 COST / SCOPE NOTES
@@ -22,7 +26,8 @@ COST / SCOPE NOTES
     daily check (step 7) does run on its own and therefore costs money; it is off by default.
   * AIDevOpsAgentAccessPolicy is an AWS managed, read-oriented policy for the whole
     account (including logs:GetLogEvents and logs:StartQuery). It cannot be narrowed to
-    agentic-work through this script. The skill only guides the agent's attention.
+    one application through this script; monitoring is account-wide. The skill only guides
+    the agent's attention.
   * Log groups may contain user conversation text. Review them before connecting.
 """
 
@@ -38,8 +43,10 @@ import boto3
 from botocore.exceptions import ClientError
 
 # Configuration
-project_name = "agentic-work"
-region = "us-west-2"
+project_name = "agentic-work"      # application the skill describes
+space_name = "my-ops-space"        # Agent Space / IAM role name suffix
+region = "us-east-1"        # Agent Space region (FinOps specialist requires us-east-1)
+app_region = "us-west-2"    # where the monitored application runs
 AGENT_ACCESS_POLICY = "arn:aws:iam::aws:policy/AIDevOpsAgentAccessPolicy"
 OPERATOR_ACCESS_POLICY = "arn:aws:iam::aws:policy/AIDevOpsOperatorAppAccessPolicy"
 SKILL_NAME = "agentic-work-operations"
@@ -64,12 +71,12 @@ logger = setup_logging()
 class Names:
     """Resource names. Must stay in sync with uninstaller.Names."""
 
-    def __init__(self, app: str, account_id: str):
+    def __init__(self, app: str, account_id: str, space: str = space_name):
         self.app = app
         self.account_id = account_id
-        self.agent_space = app
-        self.space_role = f"DevOpsAgentRole-AgentSpace-{app}"
-        self.operator_role = f"DevOpsAgentRole-WebappAdmin-{app}"
+        self.agent_space = space
+        self.space_role = f"DevOpsAgentRole-AgentSpace-{space}"
+        self.operator_role = f"DevOpsAgentRole-WebappAdmin-{space}"
 
     def arn(self, role: str) -> str:
         return f"arn:aws:iam::{self.account_id}:role/{role}"
@@ -176,7 +183,7 @@ def ensure_agent_space(ops, names: Names) -> str:
             return s["agentSpaceId"]
     resp = ops.create_agent_space(
         name=names.agent_space,
-        description=f"Operations monitoring for {names.app} (ECS, AgentCore Runtime, Lambda, logs)",
+        description=f"Account-wide operations monitoring (skill: {names.app})",
         awsSourceMode="standalone",
     )
     space_id = resp["agentSpace"]["agentSpaceId"]
@@ -235,14 +242,14 @@ def discover_resources(names: Names) -> Dict[str, List[str]]:
     app, app_us = names.app, names.app.replace("-", "_")
     found: Dict[str, List[str]] = {"ecs": [], "agentcore": [], "lambda": [], "logs": []}
 
-    ecs = boto3.client("ecs", region_name=region)
+    ecs = boto3.client("ecs", region_name=app_region)
     for cluster in ecs.list_clusters().get("clusterArns", []):
         for svc in ecs.list_services(cluster=cluster).get("serviceArns", []):
             if svc.rsplit("/", 1)[-1] == f"service-for-{app}":
                 found["ecs"].append(f"cluster {cluster.rsplit('/', 1)[-1]}, service {svc.rsplit('/', 1)[-1]}")
 
     try:
-        ac = boto3.client("bedrock-agentcore-control", region_name=region)
+        ac = boto3.client("bedrock-agentcore-control", region_name=app_region)
         # list_agent_runtimes returns 10 per page, so follow nextToken.
         for rt in list_all(ac.list_agent_runtimes, "agentRuntimes"):
             if rt.get("agentRuntimeName") == app_us:
@@ -250,11 +257,11 @@ def discover_resources(names: Names) -> Dict[str, List[str]]:
     except ClientError as e:
         logger.warning(f"  AgentCore lookup skipped: {e.response['Error']['Code']}")
 
-    lam = boto3.client("lambda", region_name=region)
+    lam = boto3.client("lambda", region_name=app_region)
     for page in lam.get_paginator("list_functions").paginate():
         found["lambda"] += [f["FunctionName"] for f in page["Functions"] if app in f["FunctionName"]]
 
-    logs = boto3.client("logs", region_name=region)
+    logs = boto3.client("logs", region_name=app_region)
     for page in logs.get_paginator("describe_log_groups").paginate():
         for g in page["logGroups"]:
             n = g["logGroupName"]
@@ -270,7 +277,7 @@ def build_skill_text(names: Names, found: Dict[str, List[str]]) -> str:
     return (
         f"# {names.app} operations\n\n"
         f"Use this skill when asked about the health, errors, latency or behavior of the "
-        f"{names.app} application in AWS account {names.account_id}, region {region}.\n\n"
+        f"{names.app} application in AWS account {names.account_id}, region {app_region}.\n\n"
         + block("ECS (Web UI / API server)", found["ecs"])
         + "\n" + block("AgentCore Runtime (agent)", found["agentcore"])
         + "\n" + block("Lambda (schedule)", found["lambda"])
@@ -339,8 +346,9 @@ def ensure_daily_check(ops, space_id: str, skill_id: str) -> Optional[str]:
 
 # --------------------------------------------------------------------- main
 def main():
-    parser = argparse.ArgumentParser(description="AWS Ops Agent Installer (agentic-work monitoring)")
-    parser.add_argument("--app-name", default=project_name, help=f"Application to monitor (default: {project_name})")
+    parser = argparse.ArgumentParser(description="AWS Ops Agent Installer (account-wide monitoring)")
+    parser.add_argument("--app-name", default=project_name, help=f"Application the skill describes (default: {project_name})")
+    parser.add_argument("--space-name", default=space_name, help=f"Agent Space name (default: {space_name})")
     parser.add_argument("--dry-run", action="store_true",
                         help="Discover agentic-work resources and print the plan; creates nothing")
     parser.add_argument("--daily-check", action="store_true",
@@ -350,14 +358,14 @@ def main():
     args = parser.parse_args()
 
     account_id = boto3.client("sts", region_name=region).get_caller_identity()["Account"]
-    names = Names(args.app_name, account_id)
-    logger.info(f"Account {account_id}, region {region}, app '{names.app}'")
+    names = Names(args.app_name, account_id, args.space_name)
+    logger.info(f"Account {account_id}, Agent Space region {region}, app region {app_region}, app '{names.app}'")
 
     found = discover_resources(names)
     for k, v in found.items():
         logger.info(f"  discovered {k}: {len(v)}")
     if not any(found.values()):
-        sys.exit(f"Nothing named '{names.app}' found in {region}; check --app-name.")
+        sys.exit(f"Nothing named '{names.app}' found in {app_region}; check --app-name.")
 
     logger.info("Plan:")
     logger.info(f"  IAM roles   : {names.space_role}, {'' if args.no_operator_app else names.operator_role}")
@@ -393,7 +401,7 @@ def main():
         time.sleep(15)
 
     space_id = ensure_agent_space(ops, names)
-    save_state({"projectName": names.app, "region": region, "accountId": account_id,
+    save_state({"projectName": names.app, "space_name": names.agent_space, "region": region, "appRegion": app_region, "accountId": account_id,
                 "agent_space_id": space_id, "space_role": names.space_role,
                 "operator_role": None if args.no_operator_app else names.operator_role})
 

@@ -29,7 +29,7 @@ logger = logging.getLogger("ops-agent-ui")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE = os.path.join(os.path.dirname(HERE), "config.json")  # written by ../installer.py
-REGION = os.environ.get("OPS_AGENT_REGION", "us-west-2")
+REGION = os.environ.get("OPS_AGENT_REGION", "us-east-1")
 MAX_MESSAGE_CHARS = 8000
 
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "[::1]"}

@@ -2,7 +2,7 @@
 """
 AWS Ops Agent Uninstaller.
 
-Deletes what installer.py created, in this order:
+Deletes what installer.py created in us-east-1 (Agent Space "my-ops-space"), in this order:
 
     1. Daily trigger and custom agent / skill assets (if any)
     2. Operator web app (disabled)
@@ -11,7 +11,8 @@ Deletes what installer.py created, in this order:
 
 Deletion is irreversible: investigation history of the Agent Space is lost.
 Without --yes the script lists what it found and asks for confirmation.
-Use --dry-run to only list.
+Use --dry-run to only list. The FinOps specialist link goes away with the Agent Space; the
+FinOps agent space itself is not touched.
 """
 
 import argparse
@@ -24,7 +25,7 @@ from typing import Any, Dict, List, Optional
 import boto3
 from botocore.exceptions import ClientError
 
-region = "us-west-2"
+region = "us-east-1"
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
 
 
@@ -67,11 +68,11 @@ def _is_missing(e: ClientError) -> bool:
 class Names:
     """Must stay in sync with installer.Names."""
 
-    def __init__(self, app: str):
+    def __init__(self, app: str, space: str):
         self.app = app
-        self.agent_space = app
-        self.space_role = f"DevOpsAgentRole-AgentSpace-{app}"
-        self.operator_role = f"DevOpsAgentRole-WebappAdmin-{app}"
+        self.agent_space = space
+        self.space_role = f"DevOpsAgentRole-AgentSpace-{space}"
+        self.operator_role = f"DevOpsAgentRole-WebappAdmin-{space}"
 
 
 def find_space_id(ops, names: Names, state: Dict[str, Any]) -> Optional[str]:
@@ -109,6 +110,7 @@ def delete_role(iam, role_name: str) -> None:
 def main():
     parser = argparse.ArgumentParser(description="AWS Ops Agent Uninstaller")
     parser.add_argument("--app-name", help="Name used by installer.py (default: from config.json, else 'agentic-work')")
+    parser.add_argument("--space-name", help="Agent Space name (default: from config.json, else 'my-ops-space')")
     parser.add_argument("--dry-run", action="store_true", help="List what would be deleted, then stop")
     parser.add_argument("--keep-roles", action="store_true", help="Delete the Agent Space but keep the IAM roles")
     parser.add_argument("--yes", action="store_true", help="Skip confirmation prompt and proceed with deletion")
@@ -116,7 +118,7 @@ def main():
 
     state = load_state()
     app = args.app_name or state.get("projectName") or "agentic-work"
-    names = Names(app)
+    names = Names(app, args.space_name or state.get("space_name") or "my-ops-space")
     ops = boto3.client("devops-agent", region_name=region)
     iam = boto3.client("iam", region_name=region)
 
