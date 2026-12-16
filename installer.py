@@ -77,6 +77,7 @@ class Names:
         self.agent_space = space
         self.space_role = f"DevOpsAgentRole-AgentSpace-{space}"
         self.operator_role = f"DevOpsAgentRole-WebappAdmin-{space}"
+        self.actions_role = f"DevOpsAgentRole-Actions-{space}"
 
     def arn(self, role: str) -> str:
         return f"arn:aws:iam::{self.account_id}:role/{role}"
@@ -139,7 +140,8 @@ def ensure_role(iam, role_name: str, trust: Dict[str, Any], managed_policy: str,
             raise
         iam.update_assume_role_policy(RoleName=role_name, PolicyDocument=json.dumps(trust))
         logger.info(f"  Role exists, trust policy refreshed: {role_name}")
-    iam.attach_role_policy(RoleName=role_name, PolicyArn=managed_policy)
+    if managed_policy:
+        iam.attach_role_policy(RoleName=role_name, PolicyArn=managed_policy)
     if inline:
         iam.put_role_policy(
             RoleName=role_name,
@@ -188,6 +190,41 @@ AGENTCORE_READ_ACTIONS = [
     "bedrock-agentcore:ListBrowsers",
     "bedrock-agentcore:GetBrowser",
 ]
+
+
+def actions_trust_policy(account_id: str, space_id: str) -> Dict[str, Any]:
+    """Elevated (directed actions) role: needs SetSourceIdentity + TagSession, scoped to one Agent Space."""
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Principal": {"Service": "aidevops.amazonaws.com"},
+                "Action": ["sts:AssumeRole", "sts:SetSourceIdentity", "sts:TagSession"],
+                "Condition": {
+                    "StringEquals": {"aws:SourceAccount": account_id},
+                    "ArnLike": {"aws:SourceArn": f"arn:aws:aidevops:{region}:{account_id}:agentspace/{space_id}"},
+                },
+            }
+        ],
+    }
+
+
+def actions_permission_policy(account_id: str, names: "Names") -> Dict[str, Any]:
+    """The ceiling of what the agent can ever change. Deliberately tiny: update one ECS service."""
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "EcsUpdateAppService",
+                "Effect": "Allow",
+                "Action": ["ecs:UpdateService"],
+                "Resource": f"arn:aws:ecs:{app_region}:{account_id}:service/cluster-for-{names.app}/service-for-{names.app}",
+            },
+            {"Sid": "EcsRead", "Effect": "Allow",
+             "Action": ["ecs:DescribeServices", "ecs:DescribeTasks", "ecs:ListTasks"], "Resource": "*"},
+        ],
+    }
 
 
 def agentcore_read_policy() -> Dict[str, Any]:
@@ -255,6 +292,34 @@ def ensure_aws_association(ops, names: Names, space_id: str) -> None:
                 raise
             logger.info(f"  Association not ready ({code}); retrying in 15s ({attempt}/6)")
             time.sleep(15)
+
+
+def ensure_actions_role(iam, ops, names: Names, space_id: str) -> None:
+    """Opt-in: create the elevated role and register it as agentElevatedRoleArn on the association.
+
+    The role alone changes nothing. Directed actions must also be enabled for the Agent Space in
+    the console (Configuration tab), and every change still needs per-action operator approval.
+    """
+    ensure_role(
+        iam, names.actions_role, actions_trust_policy(names.account_id, space_id), "",
+        extra_inline={"AllowAppEcsActions": actions_permission_policy(names.account_id, names)},
+        description=f"AWS Ops Agent actions role (directed actions ceiling) for {names.agent_space}",
+    )
+    for a in list_all(ops.list_associations, "associations", agentSpaceId=space_id):
+        aws_cfg = (a.get("configuration") or {}).get("aws")
+        if not aws_cfg or aws_cfg.get("accountId") != names.account_id:
+            continue
+        role_arn = names.arn(names.actions_role)
+        if aws_cfg.get("agentElevatedRoleArn") == role_arn:
+            logger.info("  Actions role already registered")
+            return
+        ops.update_association(
+            agentSpaceId=space_id, associationId=a["associationId"],
+            configuration={"aws": {"assumableRoleArn": aws_cfg["assumableRoleArn"], "accountId": aws_cfg["accountId"],
+                                   "accountType": aws_cfg["accountType"], "agentElevatedRoleArn": role_arn}},
+        )
+        logger.info(f"✓ Registered actions role: {role_arn} (still disabled until you enable directed actions)")
+        return
 
 
 def ensure_operator_app(ops, names: Names, space_id: str) -> Optional[str]:
@@ -392,6 +457,8 @@ def main():
                         help="Discover agentic-work resources and print the plan; creates nothing")
     parser.add_argument("--daily-check", action="store_true",
                         help="Also create a custom agent + daily trigger (the agent then runs by itself and is billed)")
+    parser.add_argument("--actions-role", action="store_true",
+                        help="Also create the Actions (elevated) role and register it; agent changes stay off until enabled in the console")
     parser.add_argument("--no-operator-app", action="store_true", help="Skip enabling the operator web app")
     parser.add_argument("--yes", action="store_true", help="Skip confirmation prompt")
     args = parser.parse_args()
@@ -446,6 +513,8 @@ def main():
                 "operator_role": None if args.no_operator_app else names.operator_role})
 
     ensure_aws_association(ops, names, space_id)
+    if args.actions_role:
+        ensure_actions_role(iam, ops, names, space_id)
     try:
         ops.validate_aws_associations(agentSpaceId=space_id)
         logger.info("✓ Validated AWS associations")

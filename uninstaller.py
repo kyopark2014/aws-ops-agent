@@ -73,6 +73,7 @@ class Names:
         self.agent_space = space
         self.space_role = f"DevOpsAgentRole-AgentSpace-{space}"
         self.operator_role = f"DevOpsAgentRole-WebappAdmin-{space}"
+        self.actions_role = f"DevOpsAgentRole-Actions-{space}"
 
 
 def find_space_id(ops, names: Names, state: Dict[str, Any]) -> Optional[str]:
@@ -123,7 +124,7 @@ def main():
     iam = boto3.client("iam", region_name=region)
 
     space_id = find_space_id(ops, names, state)
-    roles = [r for r in (names.space_role, names.operator_role) if role_exists(iam, r)]
+    roles = [r for r in (names.space_role, names.operator_role, names.actions_role) if role_exists(iam, r)]
 
     logger.info(f"Region {region}, app '{app}'. Resources found:")
     triggers: List[Dict[str, Any]] = []

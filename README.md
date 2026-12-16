@@ -15,6 +15,7 @@ AWS Ops Agent(구 AWS DevOps Agent)로 시스템의 운영 상태를 조사하�
 - [운영자 Web App](#운영자-web-app)
 - [Entra-ID 인증](#entra-id-인증)
 - [접근 제한](#접근-제한)
+- [Actions role (Directed actions)](#actions-role-directed-actions)
 - [AWS Ops Agent for FinOps](#aws-ops-agent-for-finops)
   - [AWS Ops Agent for FinOps란?](#aws-ops-agent-for-finops란)
   - [FinOps Specialist 연결](#finops-specialist-연결)
@@ -576,6 +577,71 @@ aws devops-agent disable-operator-app --agent-space-id $SPACE_ID --region $REGIO
 - 이 서비스가 `aws:SourceVpc`, `aws:SourceVpce`, `aws:SourceIp` 조건 키를 평가하는지
 - `iam`을 끈 뒤 Entra 로그인이 계속 되는지, 기존 `/chat/…` URL과 대화 이력이 유지되는지
 - Entra 조건부 액세스가 이 앱의 OIDC 흐름에 의도대로 적용되는지
+
+## Actions role (Directed actions)
+
+콘솔의 **Ops Agent actions role**(선택)입니다. 에이전트가 이 계정의 리소스를 **변경**할 때 가정하는 IAM 역할입니다. 문서에서는 이 기능을 **directed actions**, 역할을 **elevated IAM role**이라고 부릅니다. 출처: [Directed actions](https://docs.aws.amazon.com/devopsagent/latest/userguide/working-with-devops-agent-working-with-directed-actions.html) (2026-12-16에 요약본으로 확인했고 전체 원문은 열지 못했습니다)
+
+### 읽기 역할과 무엇이 다른가
+
+| | Agent Space 역할 (조회) | Actions 역할 (변경) |
+|---|---|---|
+| 이름 | `DevOpsAgentRole-AgentSpace-my-ops-space` | `DevOpsAgentRole-Actions-my-ops-space` |
+| 권한 | AWS 관리형 `AIDevOpsAgentAccessPolicy` + AgentCore 읽기 | **직접 쓰는** 최소 권한 정책 |
+| 용도 | 조사·조회 | 서비스 재시작, 용량 변경 같은 변경 작업 |
+| 필수 | 필수 | **선택.** 없으면 변경 작업이 불가 |
+| API 필드 | `assumableRoleArn` | `agentElevatedRoleArn` (`agentElevatedRoleArnStatus`: `valid` / `invalid` / 검증 중) |
+
+### 안전 장치 (모두 겹쳐서 적용)
+
+- **기본은 꺼져 있습니다.** 역할을 등록해도 Agent Space의 **Configuration 탭에서 directed actions를 켜기 전에는 효력이 없습니다**(콘솔 문구: "it won't take effect until you enable agent actions").
+- **작업마다 운영자 승인**이 필요합니다. 승인한 사람은 CloudTrail에 `sourceIdentity`로 남습니다.
+- 에이전트는 **지원 목록에 있는 작업만** 실행합니다. 역할에 권한을 더 줘도 목록 밖 작업(예: 보안 그룹 인그레스 추가, S3 버킷 정책·IAM 변경)은 실행되지 않는다고 문서가 설명합니다.
+- 역할의 권한 정책은 **상한선**입니다. 실행 시에는 승인된 작업으로 좁힌 세션 정책이 추가로 걸립니다.
+- 주의: 에이전트를 조작할 수 있는 사람은 그 작업도 승인할 수 있습니다. 승인이 공격자를 막는 장치는 아니므로 권한 정책을 좁게 유지하세요.
+
+### 만든 역할
+
+2026-12-16에 만들어 연결했습니다. 연결 후 `get-association`의 `agentElevatedRoleArnStatus`가 `valid`였습니다.
+
+**신뢰 정책**: 서비스 주체 `aidevops.amazonaws.com`에 `sts:AssumeRole`, `sts:SetSourceIdentity`, `sts:TagSession` 세 가지를 모두 허용하고, 이 계정(`aws:SourceAccount`)과 **이 Agent Space 하나**(`aws:SourceArn`)로 한정합니다. 읽기 역할은 `agentspace/*`지만 변경 역할은 Space 하나로 좁혔습니다.
+
+**권한 정책** (`AllowAppEcsActions`):
+
+| 허용 | 대상 |
+|---|---|
+| `ecs:UpdateService` | `cluster-for-agentic-work`의 `service-for-agentic-work` **한 서비스만** (재시작·desired count 변경) |
+| `ecs:DescribeServices`, `ecs:DescribeTasks`, `ecs:ListTasks` | `*` (읽기) |
+
+IAM 시뮬레이션에서 `ecs:UpdateService`만 `allowed`였고 `ecs:DeleteService`, `ecs:DeleteCluster`, `ec2:TerminateInstances`, `iam:CreateUser`, `s3:DeleteBucket`은 `implicitDeny`였습니다.
+
+권한을 일부러 작게 시작했습니다. 에이전트가 필요하다고 알려 오는 작업을 하나씩 추가하세요. 다만 이 역할에 `*` 권한을 주지 마세요. 상한선이 곧 에이전트가 할 수 있는 최대 범위입니다.
+
+### 켜는 방법
+
+역할은 만들었지만 **directed actions는 아직 켜지 않았습니다.**
+
+1. Ops Agent 콘솔 → `my-ops-space` → **Configuration** 탭 → **Edit**
+2. directed actions(agent actions)를 켭니다. 콘솔 문구는 확인하지 못했습니다.
+3. 채팅에서 "service-for-agentic-work를 재시작해 줘"처럼 요청하면 승인 요청이 뜹니다.
+
+`UpdateAgentSpace` API에는 이를 켜는 필드가 없고(`name`, `description`, `locale`, `preferences`, `awsSourceMode`뿐) 모델의 `elevatedActionsEnabled`도 찾지 못했습니다. 그래서 **콘솔에서 켜는 것으로 봅니다.** 다른 AWS 계정에도 적용하려면 계정 연결의 Edit 화면에서 역할을 등록합니다.
+
+### installer로 만들기
+
+```bash
+python3 installer.py --actions-role   # 역할 생성 + agentElevatedRoleArn 등록 (기본은 꺼짐)
+```
+
+- 역할 정책은 `actions_permission_policy`에서 정의합니다. 대상은 `--app-name`의 ECS 서비스(`service-for-<app>`)입니다.
+- 재실행해도 이미 등록되어 있으면 건너뜁니다. `uninstaller.py`는 이 역할도 지웁니다(역할 이름은 `DevOpsAgentRole-Actions-<space>`).
+
+### 확인하지 못한 것
+
+- directed actions를 켜는 정확한 콘솔 메뉴와 `elevatedActionsEnabled`를 API로 바꾸는 방법
+- 신뢰 정책 JSON은 문서 요약본의 설명(세 액션, 계정·Space 조건)으로 재구성했습니다. 원문과 대조한 것은 아니지만 AWS가 `agentElevatedRoleArnStatus`를 `valid`로 판정했습니다.
+- 실제 변경 작업(예: 서비스 재시작)이 승인 후 성공하는지는 시험하지 않았습니다.
+- 에이전트의 지원 작업 목록 전체
 
 ## AWS Ops Agent for FinOps
 
