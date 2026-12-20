@@ -943,6 +943,43 @@ Skill("어떻게 하라")과 Memory("무엇을 알고 있다"), Custom Agent(프
 
 ## 실행 결과
 
+### Ops Agent
+
+AWS에서 제공하는 Ops Agent로 접속합니다. 아래와 같이 토플로지를 선택합니다.
+
+<img width="248" height="310" alt="image" src="https://github.com/user-attachments/assets/274ec7db-fe23-40a6-93a9-d2950ce1e671" />
+
+현재 내 시스템의 토플로지를 확인할 수 있습니다.
+
+<img width="1158" height="644" alt="image" src="https://github.com/user-attachments/assets/b82de144-b2de-486a-9cc2-9f337af5a2a4" />
+
+특정 리소스를 선택하면 아래와 같이 상세구조를 파악할 수 있습니다.
+
+<img width="743" height="622" alt="image" src="https://github.com/user-attachments/assets/f76673cd-126a-4bd5-ac15-326c20fa4882" />
+
+아래와 같이 리소스, 시스템, 컨테이너, 구성 요소를 확인할 수 있습니다.
+
+<img width="194" height="288" alt="image" src="https://github.com/user-attachments/assets/6dca4b66-4a58-46f6-aa57-b5ec40e133df" />
+
+아티펙트를 누르면 이전에 생성했던 아티펙트를 확인할 수 있습니다.
+
+<img width="848" height="292" alt="image" src="https://github.com/user-attachments/assets/bbd246bb-aa10-41b4-8609-cd893cb652a6" />
+
+채팅창에 "현재 내 비용중 개선 사항을 검토하세요."라고 입력하면 FinOps specialist를 이용하여 비용에 대한 상세 리포트를 얻을 수 있습니다.
+
+<img width="854" height="780" alt="image" src="https://github.com/user-attachments/assets/d026b25a-20e7-41ba-9708-19623b072c12" />
+
+채팅창에 "내 리소스의 종류는 특히 agentcore runtime은 어떻게 구성되어 있나요?"라고 질문하면 시스템 현황을 파악합니다.
+
+<img width="841" height="611" alt="image" src="https://github.com/user-attachments/assets/04df3883-ca2d-4041-a62c-40ea77c2605d" />
+
+아래와 같이 시스템 현황을 파악할 수 있습니다.
+
+<img width="844" height="654" alt="image" src="https://github.com/user-attachments/assets/333b315d-76af-4ebd-8aff-e28baf473045" />
+
+
+### Ops Application 
+
 아래와 같이 AWS Inspector를 얻어진 이슈들을 조회하고 적절한 패치를 확인할 수 있습니다. 
 
 <img width="1229" height="918" alt="image" src="https://github.com/user-attachments/assets/10034ad1-ecc9-424e-9fcd-c95fbb61a711" />
