@@ -977,6 +977,14 @@ AWS에서 제공하는 Ops Agent로 접속합니다. 아래와 같이 토플로�
 
 <img width="844" height="654" alt="image" src="https://github.com/user-attachments/assets/333b315d-76af-4ebd-8aff-e28baf473045" />
 
+ECR의 컨테이너 이미지에 대한 검사를 아래와 같이 수행합니다.
+
+<img width="868" height="367" alt="image" src="https://github.com/user-attachments/assets/3659876d-3a1c-4248-80c0-5462b5b77aff" />
+
+아래와 같이 수정하여야 할 정보를 확인합니다.
+
+<img width="861" height="796" alt="image" src="https://github.com/user-attachments/assets/a466220f-2485-4503-9c81-6da55d08c0dd" />
+
 
 ### Ops Application 
 
