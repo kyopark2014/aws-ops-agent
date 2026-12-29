@@ -1,3 +1,4 @@
+import { BrandTitle } from "./BrandTitle";
 import { useTheme } from "../hooks/useTheme";
 import type { ChatSummary, Status } from "../types";
 
@@ -36,7 +37,9 @@ export function Sidebar({
       <aside className={`sidebar${open ? " sidebar-panel-open" : ""}`}>
         <div className="sidebar-header">
           <div className="brand-row">
-            <span className="brand">Ops Agent</span>
+            <span className="brand">
+              <BrandTitle title="Ops Agent" />
+            </span>
             <button type="button" className="sidebar-close-btn" onClick={onClose} aria-label="사이드바 닫기">
               ✕
             </button>
