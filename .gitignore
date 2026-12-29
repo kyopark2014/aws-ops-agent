@@ -4,3 +4,6 @@ __pycache__/
 application/web/node_modules/
 application/web/dist/
 application/web/*.tsbuildinfo
+
+# Python bytecode caches
+*.py[cod]
